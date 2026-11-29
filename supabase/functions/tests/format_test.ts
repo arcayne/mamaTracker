@@ -22,6 +22,8 @@ function ctx(overrides: Partial<NotificationContext> = {}): NotificationContext 
     alert_battery_pct: 64,
     device_battery_pct: 60,
     last_contact_at: "2026-11-09T11:59:00+00:00",
+    subject: null,
+    subject_label: null,
     ...overrides,
   };
 }
@@ -118,4 +120,52 @@ Deno.test("a resolved message uses the newest fix and both times", () => {
   assertStringIncludes(text, "12:40 on 9 Nov");
   assertStringIncludes(text, "q=41.40000,2.20000");
   assertStringIncludes(text, "Battery: 60%");
+});
+
+// Curation messages. opened_at in ctx() is 11:40 UTC, which is 12:40 in Europe/Madrid.
+
+Deno.test("a stray message names the app and carries no position or battery", () => {
+  const text = formatMessage(
+    ctx({ kind: "stray", subject: "com.example.game", subject_label: "Candy Game" }),
+    NOW,
+  );
+  assertEquals(text, [
+    "📦 new app installed: Mum's phone",
+    "Candy Game (com.example.game) appeared on the phone at 12:40 on 9 Nov.",
+    "It is not one of her apps. Mark it or remove it.",
+  ].join("\n"));
+});
+
+Deno.test("a stray message falls back to the package when there is no separate label", () => {
+  for (const label of [null, "com.example.game"]) {
+    const text = formatMessage(
+      ctx({ kind: "stray", subject: "com.example.game", subject_label: label }),
+      NOW,
+    );
+    assertStringIncludes(text, "\ncom.example.game appeared on the phone at 12:40 on 9 Nov.");
+  }
+});
+
+Deno.test("a stray message never says 'since cleared', although its alert is stored closed", () => {
+  const text = formatMessage(
+    ctx({
+      kind: "stray", subject: "com.example.game", subject_label: "Candy Game",
+      resolved_at: "2026-11-09T11:40:00+00:00",
+    }),
+    NOW,
+  );
+  assert(!text.includes("Note:"));
+  assert(text.endsWith("Mark it or remove it."));
+});
+
+Deno.test("the notification-access and Do Not Disturb messages", () => {
+  assertEquals(formatMessage(ctx({ kind: "notification_access_lost" }), NOW), [
+    "⚠️ notification access lost: Mum's phone",
+    "Seguiment can no longer see or clear notifications on the phone. Noticed at 12:40 on 9 Nov.",
+  ].join("\n"));
+  assertEquals(formatMessage(ctx({ kind: "dnd_off" }), NOW), [
+    "⚠️ Do Not Disturb is off: Mum's phone",
+    "Do Not Disturb is off on the phone and Seguiment could not switch it back on. " +
+    "Noticed at 12:40 on 9 Nov.",
+  ].join("\n"));
 });

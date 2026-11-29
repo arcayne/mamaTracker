@@ -1,7 +1,13 @@
 import { DISPLAY_LOCALE, DISPLAY_TIME_ZONE } from "./constants.ts";
 
 export type AlertKind =
-  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost";
+  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost"
+  | "stray" | "notification_access_lost" | "dnd_off";
+
+/** Kinds that are about her phone's upkeep, not about where she is. */
+const CURATION_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>([
+  "stray", "notification_access_lost", "dnd_off",
+]);
 
 export interface Position {
   lat: number;
@@ -22,6 +28,9 @@ export interface NotificationContext {
   alert_battery_pct: number | null;
   device_battery_pct: number | null;
   last_contact_at: string | null;
+  /** Stray only: the app's package, and its name on the phone if it is still known. */
+  subject: string | null;
+  subject_label: string | null;
 }
 
 /** "5 min", "2 h 10 min", "1 d 3 h". Negative or tiny values read "less than a minute". */
@@ -52,6 +61,14 @@ export function formatClock(iso: string): string {
   return `${get("hour")}:${get("minute")} on ${get("day")} ${get("month")}`;
 }
 
+/** "Candy Game (com.example.game)", or the package alone when there is no separate name. */
+function appName(c: NotificationContext): string {
+  if (!c.subject) return "An app";
+  return c.subject_label && c.subject_label !== c.subject
+    ? `${c.subject_label} (${c.subject})`
+    : c.subject;
+}
+
 const OPENED: Record<AlertKind, { title: string; body: (c: NotificationContext) => string }> = {
   sos: {
     title: "🆘 SOS",
@@ -77,6 +94,24 @@ const OPENED: Record<AlertKind, { title: string; body: (c: NotificationContext) 
     body: (c) =>
       `The app no longer has full location permission. Noticed at ${formatClock(c.opened_at)}.`,
   },
+  stray: {
+    title: "📦 new app installed",
+    body: (c) =>
+      `${appName(c)} appeared on the phone at ${formatClock(c.opened_at)}.\n` +
+      "It is not one of her apps. Mark it or remove it.",
+  },
+  notification_access_lost: {
+    title: "⚠️ notification access lost",
+    body: (c) =>
+      "Seguiment can no longer see or clear notifications on the phone. " +
+      `Noticed at ${formatClock(c.opened_at)}.`,
+  },
+  dnd_off: {
+    title: "⚠️ Do Not Disturb is off",
+    body: (c) =>
+      "Do Not Disturb is off on the phone and Seguiment could not switch it back on. " +
+      `Noticed at ${formatClock(c.opened_at)}.`,
+  },
 };
 
 const RESOLVED_TITLE: Record<Exclude<AlertKind, "sos">, string> = {
@@ -84,6 +119,9 @@ const RESOLVED_TITLE: Record<Exclude<AlertKind, "sos">, string> = {
   stale_location: "✅ location updating again",
   location_off: "✅ location switched back on",
   permission_lost: "✅ location permission restored",
+  stray: "✅ app dealt with",
+  notification_access_lost: "✅ notification access restored",
+  dnd_off: "✅ Do Not Disturb back on",
 };
 
 function positionLines(p: Position | null, now: Date): string[] {
@@ -99,14 +137,19 @@ function batteryLine(pct: number | null): string {
 }
 
 export function formatMessage(c: NotificationContext, now: Date): string {
+  // A curation message says nothing about where she is: no position link, no battery line.
+  const tracking = !CURATION_KINDS.has(c.kind);
   const lines: string[] = [];
   if (c.phase === "opened") {
     const spec = OPENED[c.kind];
     lines.push(`${spec.title}: ${c.device_name}`, spec.body(c));
-    lines.push(...positionLines(c.alert_position ?? c.newest_position, now));
-    lines.push(batteryLine(c.alert_battery_pct ?? c.device_battery_pct));
+    if (tracking) {
+      lines.push(...positionLines(c.alert_position ?? c.newest_position, now));
+      lines.push(batteryLine(c.alert_battery_pct ?? c.device_battery_pct));
+    }
     // A message that goes out late (an earlier send failed) must not read as current news.
-    if (c.resolved_at) {
+    // A stray alert is stored closed from the start, so for it the note would always be wrong.
+    if (c.resolved_at && c.kind !== "stray") {
       lines.push(
         c.kind === "sos"
           ? "Note: an admin has already acknowledged this alert."
@@ -120,8 +163,10 @@ export function formatMessage(c: NotificationContext, now: Date): string {
       `Resolved at ${c.resolved_at ? formatClock(c.resolved_at) : "an unknown time"}. ` +
         `The problem began at ${formatClock(c.opened_at)}.`,
     );
-    lines.push(...positionLines(c.newest_position ?? c.alert_position, now));
-    lines.push(batteryLine(c.device_battery_pct ?? c.alert_battery_pct));
+    if (tracking) {
+      lines.push(...positionLines(c.newest_position ?? c.alert_position, now));
+      lines.push(batteryLine(c.device_battery_pct ?? c.alert_battery_pct));
+    }
   }
   return lines.join("\n");
 }
