@@ -57,7 +57,7 @@ A check enforces part of this. `scripts/check-public.sh` refuses machine paths, 
 | `docs/deployment/` | Step-by-step guides for deploying the backend and the web page. |
 | `docs/device-notes.md` | What a real OnePlus phone does to background apps. |
 
-The wire contract between phone and backend is `supabase/functions/_shared/validate.ts`. `android/.../core/Wire.kt` must match it. The phone's constants in `core/Config.kt` have a backend copy in `_shared/constants.ts`.
+The wire contract between phone and backend is `supabase/functions/_shared/validate.ts`. `android/.../core/Wire.kt` must match it. The phone's constants in `core/Config.kt` have a backend copy in `_shared/constants.ts`. The curation part of a check-in is validated in `supabase/functions/_shared/curation.ts` and described in `docs/curation/contract.md`.
 
 ## Commands
 
