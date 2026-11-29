@@ -1,5 +1,7 @@
 export type Mode = "normal" | "live";
-export type AlertKind = "sos" | "silent" | "stale_location" | "location_off" | "permission_lost";
+export type AlertKind =
+  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost"
+  | "stray" | "notification_access_lost" | "dnd_off";
 export type ModeAction = "start" | "extend" | "stop";
 
 /** The columns of `devices` a signed-in admin may read (spec 6.3). */

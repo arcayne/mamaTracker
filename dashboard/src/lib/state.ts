@@ -59,6 +59,9 @@ const LABELS: Record<AlertKind, string> = {
   stale_location: "Location is old",
   location_off: "Location switched off",
   permission_lost: "Location permission lost",
+  stray: "New app installed",
+  notification_access_lost: "Notification access lost",
+  dnd_off: "Do Not Disturb is off",
 };
 
 export function alertLabel(kind: AlertKind): string {
