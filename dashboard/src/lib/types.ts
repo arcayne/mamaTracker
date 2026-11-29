@@ -48,6 +48,41 @@ export interface Alert {
   battery_pct: number | null;
 }
 
+export type Mark = "may_notify" | "silent";
+
+/**
+ * The curation columns of `devices` (docs/curation/contract.md, section 3). They are read apart
+ * from the rest of the device, so that Home never depends on them.
+ */
+export interface CurationState {
+  /** When the phone last sent anything about curation. null: never. */
+  curation_at: string | null;
+  /** When the phone's list of apps last arrived. null: never. */
+  apps_at: string | null;
+  /** null until the phone reports it. */
+  dnd_on: boolean | null;
+  notification_access: boolean | null;
+  /** May the phone clear notifications. */
+  clearing: boolean;
+}
+
+/** One app that is on the phone. */
+export interface AppRow {
+  package: string;
+  label: string;
+  /** True for an app that came with the phone. */
+  system: boolean;
+  installed_at: string | null;
+  first_seen_at: string;
+  mark: Mark | null;
+}
+
+export interface AppsData {
+  apps: AppRow[];
+  /** Notifications per package over the last COUNT_DAYS days. A package with none is absent. */
+  counts: Record<string, number>;
+}
+
 /** Everything the Home view shows, read in one go. */
 export interface HomeData {
   device: Device | null;
