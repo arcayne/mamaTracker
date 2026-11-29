@@ -35,6 +35,10 @@ const INTERNAL: [string, Record<string, unknown>][] = [
   ["watchdog_mark_ok", { p_now: NOW }],
   ["purge_old", { p_now: NOW }],
   ["invoke_watchdog", {}],
+  ["cfg_self_package", {}],
+  ["cfg_stray_alert_cap", {}],
+  ["announce_stray", { p_device_id: ID, p_package: "com.example.game", p_now: NOW }],
+  ["curation_apply", { p_device_id: ID, p_now: NOW, p_curation: {} }],
 ];
 
 const DB_URL = Deno.env.get("DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -76,7 +80,10 @@ it("no internal function can be called by a signed-in user, admin or not", async
   await resetDb();
   await makeAdmin(await ensureUser("admin1@test.local"));
   await ensureUser("outsider@test.local");
-  assertEquals(await executableBy("authenticated"), ["acknowledge_sos", "is_admin"]);
+  assertEquals(
+    await executableBy("authenticated"),
+    ["acknowledge_sos", "is_admin", "set_app_mark", "set_clearing"],
+  );
   for (const email of ["admin1@test.local", "outsider@test.local"]) {
     const { client } = await signIn(email);
     for (const [fn, args] of INTERNAL) {
