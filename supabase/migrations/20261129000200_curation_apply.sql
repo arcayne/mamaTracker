@@ -38,6 +38,9 @@ declare
   v_pkg text;
   v_ids uuid[] := '{}';
   v_id uuid;
+  v_counts jsonb := p_curation -> 'notification_counts';
+  v_dnd boolean := (p_curation ->> 'dnd_on')::boolean;
+  v_access boolean := (p_curation ->> 'notification_access')::boolean;
 begin
   -- The row lock makes concurrent check-ins and the watchdog take turns.
   select * into d from public.devices dv where dv.id = p_device_id for update;
@@ -95,16 +98,62 @@ begin
     end if;
   end if;
 
+  -- Running totals: the larger value wins, so a block sent twice changes nothing.
+  if jsonb_typeof(v_counts) = 'array' then
+    insert into public.notification_counts (device_id, package, day, count)
+    select p_device_id, c.package, c.day, max(c.count)
+      from jsonb_to_recordset(v_counts) as c(package text, day date, count int)
+     group by c.package, c.day
+    on conflict (device_id, package, day) do update
+      set count = greatest(public.notification_counts.count, excluded.count);
+  end if;
+
+  -- A state the phone did not report (null) keeps its stored value. The `seen` times record
+  -- the first good report: until then a bad state is a phone not yet set up, not a loss.
   update public.devices dv set
       curation_at = p_now,
-      apps_at = case when v_snapshot then p_now else dv.apps_at end
+      apps_at = case when v_snapshot then p_now else dv.apps_at end,
+      dnd_on = coalesce(v_dnd, dv.dnd_on),
+      dnd_seen_on_at =
+        case when v_dnd and dv.dnd_seen_on_at is null then p_now else dv.dnd_seen_on_at end,
+      notification_access = coalesce(v_access, dv.notification_access),
+      notification_access_seen_at =
+        case when v_access and dv.notification_access_seen_at is null
+             then p_now else dv.notification_access_seen_at end
    where dv.id = p_device_id
   returning dv.* into d;
 
+  -- The two conditions. They close without a message: curation sends three kinds of message only.
+  if v_dnd is false and d.dnd_seen_on_at is not null then
+    v_id := public.open_condition_alert(p_device_id, 'dnd_off', p_now, null);
+    if v_id is not null then
+      v_ids := array_append(v_ids, v_id);
+    end if;
+  elsif v_dnd then
+    perform public.resolve_condition_alert(p_device_id, 'dnd_off', p_now, false);
+  end if;
+
+  if v_access is false and d.notification_access_seen_at is not null then
+    v_id := public.open_condition_alert(p_device_id, 'notification_access_lost', p_now, null);
+    if v_id is not null then
+      v_ids := array_append(v_ids, v_id);
+    end if;
+  elsif v_access then
+    perform public.resolve_condition_alert(p_device_id, 'notification_access_lost', p_now, false);
+  end if;
+
+  -- What the phone needs back: the switch, and the mark of every marked app still installed.
+  -- Seguiment itself is always "may notify", whatever its row says.
   return jsonb_build_object(
     'notification_ids', to_jsonb(v_ids),
     'clearing', d.clearing,
-    'marks', '{}'::jsonb);
+    'marks', coalesce((
+        select jsonb_object_agg(a.package, a.mark)
+          from public.apps a
+         where a.device_id = p_device_id
+           and a.removed_at is null
+           and a.mark is not null), '{}'::jsonb)
+      || jsonb_build_object(public.cfg_self_package(), 'may_notify'));
 end;
 $$;
 
