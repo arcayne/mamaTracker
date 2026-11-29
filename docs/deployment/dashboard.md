@@ -7,6 +7,7 @@ The page itself holds no secret. Anyone who finds its address sees only the sign
 ## 1. What you need
 
 - The backend deployed and checked, with the two admin accounts created.
+- For the Apps tab: the backend's curation update applied first (`docs/deployment/backend.md`, section 11). Published against a backend without it, the page still works and the Apps tab says that curation cannot be shown.
 - Node 22 or newer.
 - A Cloudflare account. The free plan is enough. Create it at https://dash.cloudflare.com/sign-up and switch on two-step sign-in.
 

@@ -100,8 +100,8 @@ Both answer error `42501` to anyone who is not an admin.
 
 What the dashboard must make plain to the admin:
 
-- **When curation has gone quiet.** If `curation_at` is more than three hours old while `last_ingest_at` is recent, the phone is checking in but reporting nothing about curation. `dnd_on`, `notification_access` and the app list are then the last ones reported, not the current ones, and no Telegram message says so. Show a warning: this is the only place where that silence can be noticed.
-- **When the app list has stopped arriving.** If `apps_at` is more than two days old while `curation_at` is recent, the phone is checking in but its snapshots are not being sent or are being ignored. Show a warning: without one, a broken app list looks like "no new apps".
+- **When curation has gone quiet.** If the phone's last check-in (`last_ingest_at`) is more than three hours newer than `curation_at`, the phone is checking in but reporting nothing about curation. `dnd_on`, `notification_access` and the app list are then the last ones reported, not the current ones, and no Telegram message says so. Show a warning: this is the only place where that silence can be noticed. The warning is left out while an SOS or a phone-silent alert is open: curation is skipped while an SOS is being sent again, and a silent phone has its own alert.
+- **When the app list has stopped arriving.** If `curation_at` is more than two days newer than `apps_at`, or curation arrives and `apps_at` is still empty, the phone's snapshots are not being sent or are being ignored. Show a warning: without one, a broken app list looks like "no new apps".
 - Whether clearing is on. While it is off, the phone clears nothing, whatever the marks say.
 - That a mark or the switch takes effect at the phone's next check-in, up to an hour later.
 - That marking a new app "may notify" has its full effect only once the app is also allowed through Do Not Disturb on the phone itself: the backend cannot change that list.
