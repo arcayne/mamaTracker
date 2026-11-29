@@ -64,16 +64,16 @@ const MAX_PUSH_TOKEN = 4096;
  * refuses NUL in text and jsonb, and one refused value would fail the whole request, so the
  * phone would resend the same batch for ever. Such a value is rejected here instead.
  */
-function isText(v: unknown, max: number): v is string {
+export function isText(v: unknown, max: number): v is string {
   return typeof v === "string" && v.length <= max && !v.includes("\u0000");
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
+export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** `undefined` and `null` both mean "not given". */
-function absent(v: unknown): boolean {
+export function absent(v: unknown): boolean {
   return v === undefined || v === null;
 }
 
@@ -105,7 +105,7 @@ function asUuid(v: unknown): string | null {
  * (`2026-11-09T12:00Z` is refused), so the phone must format with a fixed pattern. A time
  * before 1970 is refused: no phone clock is that wrong, and Postgres cannot store year 0000.
  */
-function parseTime(v: unknown): number | null {
+export function parseTime(v: unknown): number | null {
   if (typeof v !== "string") return null;
   const m = ISO_TIME.exec(v);
   if (!m) return null;

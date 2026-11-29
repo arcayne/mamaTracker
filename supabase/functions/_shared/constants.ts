@@ -13,3 +13,11 @@ export const DISPLAY_LOCALE = "en-GB";
 
 /** Timeout of each request to Google (token exchange, FCM send). */
 export const PUSH_TIMEOUT_MS = 5_000;
+
+// Curation (docs/curation/contract.md).
+/** A snapshot with more apps than this is refused whole. */
+export const MAX_APPS = 2000;
+/** Count rows read from one request; any beyond are ignored. */
+export const MAX_COUNT_ROWS = 5000;
+/** Time one request may spend sending curation messages, after the tracking ones are out. */
+export const CURATION_NOTIFY_BUDGET_MS = 8_000;
