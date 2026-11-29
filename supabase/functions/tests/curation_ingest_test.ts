@@ -1,9 +1,10 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { admin, breakRpc, getDevice, HOUR, it, must, setDevice } from "./helpers.ts";
 import { arrange, body, fix, post, sos, statusOk } from "./ingest_helpers.ts";
-import { announced, app, curation, getApps, SELF, setMark, snapshot } from "./curation_helpers.ts";
-
-const GAME = "com.example.game";
+import { applyCuration } from "../ingest/curation.ts";
+import {
+  announced, app, curation, GAME, getApps, SELF, setMark, snapshot,
+} from "./curation_helpers.ts";
 
 async function fixCount(deviceId: string): Promise<number> {
   const res = await admin.from("fixes").select("id", { count: "exact", head: true })
@@ -138,4 +139,34 @@ it("the tracking messages are out before curation is stored", async () => {
   }));
   assertEquals(sentBefore, [1]);
   assert(h.net.telegramTexts()[0].startsWith("⚠️ location switched off: Mum's phone"));
+});
+
+it("with no time left in the request, a curation message waits for the watchdog", async () => {
+  const { h, deviceId } = await arrange();
+  await post(h, body(h, { curation: curation({ apps: snapshot() }) }));
+  h.clock.advance(HOUR);
+  const out = await applyCuration(
+    h.deps, deviceId, h.clock.now(), { curation: curation({ apps: snapshot(GAME) }) }, 0,
+  );
+  // The block is stored and answered; only the sending is left for later.
+  assertEquals(out, { clearing: false, marks: { [SELF]: "may_notify" } });
+  assertEquals(await announced(deviceId), [GAME]);
+  assertEquals(h.net.telegramTexts(), []);
+  const pending = must(await admin.rpc("pending_notifications", { p_now: h.clock.iso() })) as string[];
+  assertEquals(pending.length, 1);
+});
+
+it("an app installed on a phone whose clock runs ahead is announced once, not at every snapshot", async () => {
+  const { h } = await arrange();
+  await post(h, body(h, { curation: curation({ apps: snapshot() }) }));
+  h.clock.advance(HOUR);
+  // The phone believes it is 3 hours later than the server does.
+  const withGame = curation({ apps: snapshot(app(GAME, { installed_at: h.clock.iso(3 * HOUR) })) });
+  await post(h, body(h, { curation: withGame }));
+  assertEquals(h.net.telegramTexts().length, 1);
+  h.clock.advance(HOUR);
+  await post(h, body(h, { curation: withGame }));
+  h.clock.advance(HOUR);
+  await post(h, body(h, { curation: withGame }));
+  assertEquals(h.net.telegramTexts().length, 1);
 });

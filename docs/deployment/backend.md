@@ -284,10 +284,14 @@ Deploy in this order: this section, then the dashboard, then the phone.
 
    Expected: it lists `20261129000100_curation_schema.sql` to `20261129000400_curation_purge.sql` and asks to confirm. Nothing dated `20261109…` is listed.
 
-2. Deploy the changed function:
+2. Deploy the two functions that changed. `watchdog` has no change of its own, but it sends the messages that a check-in could not send, and it carries its own copy of the message wording: left undeployed, it cannot word the new kinds of message and they are never sent.
 
    ```bash
    supabase functions deploy ingest
+   ```
+
+   ```bash
+   supabase functions deploy watchdog
    ```
 
 3. Check that `ingest` still refuses a caller without a device token:
@@ -307,4 +311,4 @@ Deploy in this order: this section, then the dashboard, then the phone.
 
    Expected: the first result includes `purge-curation` at `23 3 * * *` beside the jobs that were there before. In the second, `last_ingest_at` is recent (within the last hour or so, and it moves on at the next check-in), `clearing` is `false` and `curation_at` is empty.
 
-5. Wait for the phone's next hourly check-in and confirm on the dashboard that a new location arrived. If none arrives within two hours, put the previous version of the function back: check out the commit before this change, run `supabase functions deploy ingest`, and return to your branch. The four migrations can stay: they add to the database and the previous function ignores what they added.
+5. Wait for the phone's next hourly check-in and confirm on the dashboard that a new location arrived. If none arrives within two hours, put the previous version of `ingest` back: check out the commit before this change, run `supabase functions deploy ingest`, and return to your branch. Leave `watchdog` as deployed. The four migrations can stay: they add to the database and the previous function ignores what they added.

@@ -64,7 +64,7 @@ const MAX_PUSH_TOKEN = 4096;
  * refuses NUL in text and jsonb, and one refused value would fail the whole request, so the
  * phone would resend the same batch for ever. Such a value is rejected here instead.
  */
-export function isText(v: unknown, max: number): v is string {
+function isText(v: unknown, max: number): v is string {
   return typeof v === "string" && v.length <= max && !v.includes("\u0000");
 }
 

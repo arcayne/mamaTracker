@@ -1,7 +1,16 @@
-import { admin, BASE_MS, must } from "./helpers.ts";
+import { admin, BASE_MS, createTestDevice, must, resetDb } from "./helpers.ts";
 
 /** Seguiment's own package. Must equal the SQL function `cfg_self_package()`. */
 export const SELF = "dev.mamatracker.app";
+
+/** A made-up app that someone installed. */
+export const GAME = "com.example.game";
+
+/** A clean database with one device; returns the device's id. */
+export async function freshDevice(): Promise<string> {
+  await resetDb();
+  return await createTestDevice();
+}
 
 /** ISO time at the test base time plus an offset. */
 export const at = (offsetMs = 0) => new Date(BASE_MS + offsetMs).toISOString();

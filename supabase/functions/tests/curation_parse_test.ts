@@ -42,8 +42,6 @@ Deno.test("one flawed app refuses the whole snapshot, and the rest of the block 
     [app(SELF), app("1bad")],
     [app(SELF), app("has space.app")],
     [app(SELF), app("a".repeat(256))],
-    [app(SELF), app(GAME, { label: 5 })],
-    [app(SELF), app(GAME, { label: "x".repeat(101) })],
     [app(SELF), app(GAME, { system: "yes" })],
     [app(SELF), "not an object"],
     [],
@@ -71,9 +69,24 @@ Deno.test("small flaws in an app are repaired, not refused", () => {
   assertEquals(parsed.apps!.map((a) => [a.package, a.label, a.installed_at]), [
     [SELF, SELF, "2026-11-01T10:00:00.000Z"],
     [GAME, "Label", null],
-    ["com.example.future", "Label", NOW.toISOString()],
+    // Kept as the phone gave it, although it lies in the server's future: the server compares
+    // install times between snapshots, so the value must not depend on when it arrived.
+    ["com.example.future", "Label", "2027-01-01T00:00:00.000Z"],
     ["com.example.unknown", "Label", null],
   ]);
+});
+
+Deno.test("a label is repaired, never a reason to refuse the snapshot", () => {
+  const label = (v: unknown) =>
+    parseCuration({ apps: [app(SELF), app(GAME, { label: v })] }, NOW)!.apps![1].label;
+  assertEquals(label(5), GAME);
+  assertEquals(label(null), GAME);
+  assertEquals(label("x".repeat(150)), "x".repeat(100));
+  assertEquals(label("A\u0000B"), "AB");
+  // A lone half of a pair, which the database would refuse, becomes the replacement character.
+  assertEquals(label("A\ud83dB"), "A\ufffdB");
+  // The cut counts characters, so it never leaves half an emoji behind.
+  assertEquals(label("x".repeat(99) + "😀tail"), "x".repeat(99) + "😀");
 });
 
 Deno.test("flawed count rows are dropped one by one", () => {

@@ -32,15 +32,16 @@ as $$
 declare
   d public.devices%rowtype;
   v_apps jsonb := p_curation -> 'apps';
-  v_snapshot boolean := false;
-  v_baseline boolean;
-  v_fresh text[] := '{}';
+  v_pkgs text[] := '{}';   -- the packages the snapshot lists
+  v_snapshot boolean;
+  v_fresh text[];
   v_pkg text;
   v_ids uuid[] := '{}';
   v_id uuid;
   v_counts jsonb := p_curation -> 'notification_counts';
   v_dnd boolean := (p_curation ->> 'dnd_on')::boolean;
   v_access boolean := (p_curation ->> 'notification_access')::boolean;
+  cond record;
 begin
   -- The row lock makes concurrent check-ins and the watchdog take turns.
   select * into d from public.devices dv where dv.id = p_device_id for update;
@@ -51,23 +52,34 @@ begin
   -- A snapshot counts only if it lists Seguiment itself: one that does not is empty or cut
   -- short, and acting on it would mark every app removed and then announce them all again.
   if jsonb_typeof(v_apps) = 'array' then
-    if exists (select 1 from jsonb_array_elements(v_apps) x
-                where x ->> 'package' = public.cfg_self_package()) then
-      v_snapshot := true;
-    end if;
+    v_pkgs := array(select x ->> 'package' from jsonb_array_elements(v_apps) x);
   end if;
+  v_snapshot := public.cfg_self_package() = any (v_pkgs);
 
   if v_snapshot then
-    v_baseline := d.apps_at is null;
-
-    -- Apps to announce: installed by someone, not Seguiment, and either never seen or seen,
-    -- removed and never marked. Worked out before the rows below are written.
-    select coalesce(array_agg(i.package order by i.package), '{}') into v_fresh
-      from jsonb_to_recordset(v_apps) as i(package text, system boolean)
-      left join public.apps a on a.device_id = p_device_id and a.package = i.package
-     where not i.system
-       and i.package <> public.cfg_self_package()
-       and (a.package is null or (a.removed_at is not null and a.mark is null));
+    -- Apps to announce: installed by someone, not Seguiment, and either never seen, or
+    -- unmarked and installed anew. The install time tells a new install from an update: an
+    -- update keeps it, and an app that is only missing from one snapshot was being updated.
+    -- When either install time is unknown, an app counts as installed anew once it has been
+    -- gone for long enough. Worked out before the rows below are written. The first snapshot
+    -- is the baseline and announces nothing; a later one announces up to the cap.
+    select coalesce(array_agg(f.package order by f.package), '{}') into v_fresh
+      from (
+        select i.package
+          from jsonb_to_recordset(v_apps) as i(
+            package text, system boolean, installed_at timestamptz)
+          left join public.apps a on a.device_id = p_device_id and a.package = i.package
+         where not i.system
+           and i.package <> public.cfg_self_package()
+           and (a.package is null
+                or (a.mark is null
+                    and case when i.installed_at is not null and a.installed_at is not null
+                             then i.installed_at <> a.installed_at
+                             else a.removed_at < p_now - public.cfg_stray_reannounce_after()
+                        end))
+         order by i.package
+         limit case when d.apps_at is null then 0 else public.cfg_stray_alert_cap() end
+      ) f;
 
     insert into public.apps
       (device_id, package, label, system, installed_at, first_seen_at, last_seen_at)
@@ -77,7 +89,8 @@ begin
     on conflict (device_id, package) do update
       set label = excluded.label,
           system = excluded.system,
-          installed_at = excluded.installed_at,
+          -- A snapshot that does not know the install time keeps the one already stored.
+          installed_at = coalesce(excluded.installed_at, public.apps.installed_at),
           last_seen_at = excluded.last_seen_at,
           removed_at = null;
 
@@ -85,27 +98,22 @@ begin
        set removed_at = p_now
      where a.device_id = p_device_id
        and a.removed_at is null
-       and not exists (select 1 from jsonb_array_elements(v_apps) x
-                        where x ->> 'package' = a.package);
+       and a.package <> all (v_pkgs);
 
-    -- The first snapshot is the baseline and announces nothing.
-    if not v_baseline then
-      foreach v_pkg in array v_fresh loop
-        exit when coalesce(array_length(v_ids, 1), 0) >= public.cfg_stray_alert_cap();
-        v_id := public.announce_stray(p_device_id, v_pkg, p_now);
-        v_ids := array_append(v_ids, v_id);
-      end loop;
-    end if;
+    foreach v_pkg in array v_fresh loop
+      v_ids := array_append(v_ids, public.announce_stray(p_device_id, v_pkg, p_now));
+    end loop;
   end if;
 
-  -- Running totals: the larger value wins, so a block sent twice changes nothing.
+  -- Running totals: only a larger value is written, so a block sent twice changes nothing.
   if jsonb_typeof(v_counts) = 'array' then
     insert into public.notification_counts (device_id, package, day, count)
     select p_device_id, c.package, c.day, max(c.count)
       from jsonb_to_recordset(v_counts) as c(package text, day date, count int)
      group by c.package, c.day
     on conflict (device_id, package, day) do update
-      set count = greatest(public.notification_counts.count, excluded.count);
+      set count = excluded.count
+      where excluded.count > public.notification_counts.count;
   end if;
 
   -- A state the phone did not report (null) keeps its stored value. The `seen` times record
@@ -123,27 +131,29 @@ begin
    where dv.id = p_device_id
   returning dv.* into d;
 
-  -- The two conditions. They close without a message: curation sends three kinds of message only.
-  if v_dnd is false and d.dnd_seen_on_at is not null then
-    v_id := public.open_condition_alert(p_device_id, 'dnd_off', p_now, null);
-    if v_id is not null then
-      v_ids := array_append(v_ids, v_id);
+  -- The two conditions follow one rule: a state reported bad opens its alert, but only once it
+  -- has been reported good; a state reported good closes it. They close without a message:
+  -- curation sends three kinds of message only.
+  for cond in
+    select * from (values
+      ('dnd_off', v_dnd, d.dnd_seen_on_at),
+      ('notification_access_lost', v_access, d.notification_access_seen_at)
+    ) as t(kind, reported, seen_at)
+  loop
+    if cond.reported is false and cond.seen_at is not null then
+      v_id := public.open_condition_alert(p_device_id, cond.kind, p_now, null);
+      if v_id is not null then
+        v_ids := array_append(v_ids, v_id);
+      end if;
+    elsif cond.reported then
+      perform public.resolve_condition_alert(p_device_id, cond.kind, p_now, false);
     end if;
-  elsif v_dnd then
-    perform public.resolve_condition_alert(p_device_id, 'dnd_off', p_now, false);
-  end if;
+  end loop;
 
-  if v_access is false and d.notification_access_seen_at is not null then
-    v_id := public.open_condition_alert(p_device_id, 'notification_access_lost', p_now, null);
-    if v_id is not null then
-      v_ids := array_append(v_ids, v_id);
-    end if;
-  elsif v_access then
-    perform public.resolve_condition_alert(p_device_id, 'notification_access_lost', p_now, false);
-  end if;
-
-  -- What the phone needs back: the switch, and the mark of every marked app still installed.
-  -- Seguiment itself is always "may notify", whatever its row says.
+  -- What the phone needs back: the switch, and the mark of every marked app. An app marked
+  -- removed is included on purpose: it may only be missing from one snapshot while it is being
+  -- updated, and without its mark the phone would treat it as unmarked and clear its
+  -- notifications. Seguiment itself is always "may notify", whatever its row says.
   return jsonb_build_object(
     'notification_ids', to_jsonb(v_ids),
     'clearing', d.clearing,
@@ -151,7 +161,6 @@ begin
         select jsonb_object_agg(a.package, a.mark)
           from public.apps a
          where a.device_id = p_device_id
-           and a.removed_at is null
            and a.mark is not null), '{}'::jsonb)
       || jsonb_build_object(public.cfg_self_package(), 'may_notify'));
 end;

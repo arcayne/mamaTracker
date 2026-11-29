@@ -1,7 +1,7 @@
-import { CURATION_NOTIFY_BUDGET_MS } from "../_shared/constants.ts";
 import { parseCuration } from "../_shared/curation.ts";
 import type { Deps } from "../_shared/deps.ts";
 import { deliverAll } from "../_shared/notify.ts";
+import { isObject } from "../_shared/validate.ts";
 
 /** What the phone gets back: may it clear notifications, and the mark of each marked app. */
 export interface CurationOut {
@@ -15,18 +15,22 @@ interface ApplyResult extends CurationOut {
 }
 
 /**
- * Stores the curation block of a check-in and sends the messages it gives rise to.
+ * Stores the curation block of a check-in, given the whole request body, and sends the
+ * messages it gives rise to.
  * Returns null when there is no block or when anything at all goes wrong: curation must never
  * fail the check-in it arrived with. The phone then keeps the marks it already has.
+ * `notifyBudgetMs` is the time left for sending; with none left the messages stay unsent and
+ * the watchdog sends them on its next run.
  */
 export async function applyCuration(
   deps: Deps,
   deviceId: string,
   now: Date,
-  raw: unknown,
+  body: unknown,
+  notifyBudgetMs: number,
 ): Promise<CurationOut | null> {
   try {
-    const parsed = parseCuration(raw, now);
+    const parsed = parseCuration(isObject(body) ? body.curation : undefined, now);
     if (parsed === null) return null;
     const res = await deps.db.rpc("curation_apply", {
       p_device_id: deviceId,
@@ -41,7 +45,7 @@ export async function applyCuration(
     await deliverAll(
       deps,
       result.notification_ids.map((id) => ({ id, attempts: 1 })),
-      CURATION_NOTIFY_BUDGET_MS,
+      notifyBudgetMs,
     );
     return { clearing: result.clearing, marks: result.marks };
   } catch (e) {

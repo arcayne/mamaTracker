@@ -1,20 +1,14 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { admin, createTestDevice, getAlerts, getDevice, HOUR, it, must, resetDb } from "./helpers.ts";
+import { admin, DAY, getAlerts, getDevice, HOUR, it, MIN, must } from "./helpers.ts";
 import {
-  announced, app, apply, at, getApps, SELF, setMark, snapshot, strays,
+  announced, app, apply, at, freshDevice, GAME, getApps, SELF, setMark, snapshot, strays,
 } from "./curation_helpers.ts";
 
-const GAME = "com.example.game";
 const OTHER = "com.example.other";
-
-async function arrange(): Promise<string> {
-  await resetDb();
-  return await createTestDevice();
-}
 
 /** A device whose first snapshot (the baseline) holds the given apps. */
 async function withBaseline(...apps: (string | Record<string, unknown>)[]): Promise<string> {
-  const id = await arrange();
+  const id = await freshDevice();
   await apply(id, at(), { apps: snapshot(...apps) });
   return id;
 }
@@ -24,7 +18,7 @@ it("the self package in the tests is the one the database uses", async () => {
 });
 
 it("the first snapshot records the apps and announces nothing", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   const out = await apply(id, at(), {
     apps: snapshot(app(GAME, { label: "Candy Game", installed_at: at(-HOUR) })),
   });
@@ -66,7 +60,7 @@ it("an app that came with the phone is never a stray", async () => {
 });
 
 it("Seguiment itself is never a stray", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   // A baseline with Seguiment only, then the same again: nothing is ever new.
   await apply(id, at(), { apps: snapshot() });
   const out = await apply(id, at(HOUR), { apps: snapshot() });
@@ -88,11 +82,11 @@ it("a stray that leaves the phone is marked removed, and nothing more is sent", 
   assertEquals(alerts[0].notifications.map((n: any) => n.phase), ["opened"]);
 });
 
-it("an app that comes back is announced again, unless it is one of her apps", async () => {
+it("an app back after more than a day is announced again, unless it is one of her apps", async () => {
   const id = await withBaseline(GAME, OTHER);
   await setMark(id, OTHER, "silent");
   await apply(id, at(HOUR), { apps: snapshot() });
-  const back = await apply(id, at(2 * HOUR), { apps: snapshot(GAME, OTHER) });
+  const back = await apply(id, at(HOUR + DAY + MIN), { apps: snapshot(GAME, OTHER) });
   assertEquals(back.notification_ids.length, 1);
   assertEquals(await announced(id), [GAME]);
   assertEquals(await strays(id), [GAME]);
@@ -100,6 +94,80 @@ it("an app that comes back is announced again, unless it is one of her apps", as
   assertEquals(apps.map((a) => [a.package, a.removed_at, a.mark]), [
     [GAME, null, null], [OTHER, null, "silent"], [SELF, null, null],
   ]);
+});
+
+it("an app missing from a snapshot and back with the same install time was only updated", async () => {
+  const id = await withBaseline();
+  const game = app(GAME, { installed_at: at(30 * MIN) });
+  await apply(id, at(HOUR), { apps: snapshot(game) });
+  await apply(id, at(2 * HOUR), { apps: snapshot() });
+  // Even days later: the install time has not changed, so it is the same install.
+  const back = await apply(id, at(2 * HOUR + 3 * DAY), { apps: snapshot(game) });
+  assertEquals(back.notification_ids, []);
+  assertEquals(await announced(id), [GAME]);
+  assertEquals(await strays(id), [GAME]);
+});
+
+it("a stray removed and installed again the same day is announced again", async () => {
+  const id = await withBaseline();
+  await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })) });
+  await apply(id, at(2 * HOUR), { apps: snapshot() });
+  const back = await apply(id, at(4 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(3 * HOUR) })),
+  });
+  assertEquals(back.notification_ids.length, 1);
+  assertEquals(await announced(id), [GAME, GAME]);
+});
+
+it("a stray installed again between two snapshots is announced, though it never looked gone", async () => {
+  const id = await withBaseline(app(GAME, { installed_at: at(-DAY) }));
+  const again = await apply(id, at(HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })),
+  });
+  assertEquals(again.notification_ids.length, 1);
+  assertEquals(await announced(id), [GAME]);
+  // The same list once more announces nothing.
+  const same = await apply(id, at(2 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })),
+  });
+  assertEquals(same.notification_ids, []);
+});
+
+it("a snapshot without an install time does not erase the one already known", async () => {
+  const id = await withBaseline();
+  await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })) });
+  // The phone could not read the time this once.
+  const unknown = await apply(id, at(2 * HOUR), { apps: snapshot(GAME) });
+  assertEquals(unknown.notification_ids, []);
+  const stored = (await getApps(id)).find((a) => a.package === GAME)!;
+  assertEquals(Date.parse(stored.installed_at), Date.parse(at(30 * MIN)));
+  // So a reinstall soon after is still told from an update, and announced.
+  const again = await apply(id, at(3 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(2 * HOUR + 30 * MIN) })),
+  });
+  assertEquals(again.notification_ids.length, 1);
+  assertEquals(await announced(id), [GAME, GAME]);
+});
+
+it("one of her apps installed again is not announced", async () => {
+  const id = await withBaseline(app(GAME, { installed_at: at(-DAY) }));
+  await setMark(id, GAME, "silent");
+  const again = await apply(id, at(HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })),
+  });
+  assertEquals(again.notification_ids, []);
+});
+
+it("with no install time, an app back within a day is not announced again", async () => {
+  const id = await withBaseline();
+  await apply(id, at(HOUR), { apps: snapshot(GAME) });
+  // Missing once, as happens when the list is built while the app is being updated.
+  await apply(id, at(2 * HOUR), { apps: snapshot() });
+  const back = await apply(id, at(2 * HOUR + DAY), { apps: snapshot(GAME) });
+  assertEquals(back.notification_ids, []);
+  assertEquals(await announced(id), [GAME]);
+  // It is on the phone and unmarked, so it is still a stray; it was just not announced twice.
+  assertEquals(await strays(id), [GAME]);
 });
 
 it("a snapshot without Seguiment itself is ignored", async () => {
@@ -136,7 +204,7 @@ it("at most five strays are announced per snapshot; the rest are still recorded"
 });
 
 it("an unknown device fails", async () => {
-  await arrange();
+  await freshDevice();
   const res = await admin.rpc("curation_apply", {
     p_device_id: crypto.randomUUID(), p_now: at(), p_curation: {},
   });

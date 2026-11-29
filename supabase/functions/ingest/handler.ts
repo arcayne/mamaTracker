@@ -1,9 +1,11 @@
-import { SOS_SEND_ATTEMPTS } from "../_shared/constants.ts";
+import {
+  CURATION_NOTIFY_BUDGET_MS, NOTIFY_BUDGET_MS, SOS_SEND_ATTEMPTS,
+} from "../_shared/constants.ts";
 import type { Deps } from "../_shared/deps.ts";
 import { json } from "../_shared/http.ts";
 import { deliverAll } from "../_shared/notify.ts";
 import { normalizeToken, sha256Hex } from "../_shared/token.ts";
-import { isObject, parseRequest, type ParsedRequest } from "../_shared/validate.ts";
+import { parseRequest, type ParsedRequest } from "../_shared/validate.ts";
 import { applyCuration } from "./curation.ts";
 
 /** What the SQL function `ingest_apply` returns. */
@@ -86,6 +88,7 @@ export async function handleIngest(req: Request, deps: Deps): Promise<Response> 
   const result = applied.data as ApplyResult;
 
   // Step 9: send after the transaction has committed. SOS first, with its retries.
+  const notifyDeadline = performance.now() + NOTIFY_BUDGET_MS;
   await deliverAll(deps, [
     ...result.sos_notification_ids.map((id) => ({ id, attempts: SOS_SEND_ATTEMPTS })),
     ...result.notification_ids.map((id) => ({ id, attempts: 1 })),
@@ -94,10 +97,13 @@ export async function handleIngest(req: Request, deps: Deps): Promise<Response> 
   // Curation (docs/curation/contract.md). It comes after the tracking transaction and its
   // messages, so nothing here can undo, delay or fail them. It waits for the next check-in
   // when this one carries an SOS, came in the minimal form, or needed the SOS-alone retry.
-  const curation =
-    fixesStored && request.events.length === 0 && request.status !== null && isObject(raw)
-      ? await applyCuration(deps, deviceId, now, raw.curation)
-      : null;
+  const curation = fixesStored && request.events.length === 0 && request.status !== null
+    ? await applyCuration(
+      deps, deviceId, now, raw,
+      // Sending shares the request's one deadline: the phone stops waiting after 30 seconds.
+      Math.min(CURATION_NOTIFY_BUDGET_MS, notifyDeadline - performance.now()),
+    )
+    : null;
 
   // Step 10: respond. Only a sent message or an acknowledgement stops the phone resending.
   const eventIds = request.events.map((e) => e.id);

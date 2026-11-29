@@ -4,11 +4,6 @@ export type AlertKind =
   | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost"
   | "stray" | "notification_access_lost" | "dnd_off";
 
-/** Kinds that are about her phone's upkeep, not about where she is. */
-const CURATION_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>([
-  "stray", "notification_access_lost", "dnd_off",
-]);
-
 export interface Position {
   lat: number;
   lon: number;
@@ -69,7 +64,17 @@ function appName(c: NotificationContext): string {
     : c.subject;
 }
 
-const OPENED: Record<AlertKind, { title: string; body: (c: NotificationContext) => string }> = {
+/** How one kind of alert is worded. */
+interface KindSpec {
+  title: string;
+  body: (c: NotificationContext) => string;
+  /** Says nothing about where she is: the message carries no position link and no battery line. */
+  plain?: true;
+  /** Its alert row is closed from the start, so "this has since cleared" would always be wrong. */
+  storedClosed?: true;
+}
+
+const OPENED: Record<AlertKind, KindSpec> = {
   sos: {
     title: "🆘 SOS",
     body: (c) => `The help button was pressed at ${formatClock(c.opened_at)}.`,
@@ -95,18 +100,22 @@ const OPENED: Record<AlertKind, { title: string; body: (c: NotificationContext) 
       `The app no longer has full location permission. Noticed at ${formatClock(c.opened_at)}.`,
   },
   stray: {
+    plain: true,
+    storedClosed: true,
     title: "📦 new app installed",
     body: (c) =>
       `${appName(c)} appeared on the phone at ${formatClock(c.opened_at)}.\n` +
       "It is not one of her apps. Mark it or remove it.",
   },
   notification_access_lost: {
+    plain: true,
     title: "⚠️ notification access lost",
     body: (c) =>
       "Seguiment can no longer see or clear notifications on the phone. " +
       `Noticed at ${formatClock(c.opened_at)}.`,
   },
   dnd_off: {
+    plain: true,
     title: "⚠️ Do Not Disturb is off",
     body: (c) =>
       "Do Not Disturb is off on the phone and Seguiment could not switch it back on. " +
@@ -137,19 +146,16 @@ function batteryLine(pct: number | null): string {
 }
 
 export function formatMessage(c: NotificationContext, now: Date): string {
-  // A curation message says nothing about where she is: no position link, no battery line.
-  const tracking = !CURATION_KINDS.has(c.kind);
+  const spec = OPENED[c.kind];
   const lines: string[] = [];
   if (c.phase === "opened") {
-    const spec = OPENED[c.kind];
     lines.push(`${spec.title}: ${c.device_name}`, spec.body(c));
-    if (tracking) {
+    if (!spec.plain) {
       lines.push(...positionLines(c.alert_position ?? c.newest_position, now));
       lines.push(batteryLine(c.alert_battery_pct ?? c.device_battery_pct));
     }
     // A message that goes out late (an earlier send failed) must not read as current news.
-    // A stray alert is stored closed from the start, so for it the note would always be wrong.
-    if (c.resolved_at && c.kind !== "stray") {
+    if (c.resolved_at && !spec.storedClosed) {
       lines.push(
         c.kind === "sos"
           ? "Note: an admin has already acknowledged this alert."
@@ -163,7 +169,7 @@ export function formatMessage(c: NotificationContext, now: Date): string {
       `Resolved at ${c.resolved_at ? formatClock(c.resolved_at) : "an unknown time"}. ` +
         `The problem began at ${formatClock(c.opened_at)}.`,
     );
-    if (tracking) {
+    if (!spec.plain) {
       lines.push(...positionLines(c.newest_position ?? c.alert_position, now));
       lines.push(batteryLine(c.device_battery_pct ?? c.alert_battery_pct));
     }

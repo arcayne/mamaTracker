@@ -8,9 +8,16 @@ create function public.cfg_self_package() returns text
 create function public.cfg_stray_alert_cap() returns int
   language sql immutable as $$ select 5 $$;
 
-revoke all on function public.cfg_self_package(), public.cfg_stray_alert_cap()
+-- Used only when an app's install time is unknown: one that is missing from a snapshot and back
+-- within this time is taken to have been updated, not installed again, and is not announced.
+create function public.cfg_stray_reannounce_after() returns interval
+  language sql immutable as $$ select interval '1 day' $$;
+
+revoke all on function
+  public.cfg_self_package(), public.cfg_stray_alert_cap(), public.cfg_stray_reannounce_after()
   from public, anon, authenticated;
-grant execute on function public.cfg_self_package(), public.cfg_stray_alert_cap()
+grant execute on function
+  public.cfg_self_package(), public.cfg_stray_alert_cap(), public.cfg_stray_reannounce_after()
   to service_role;
 
 alter table public.devices

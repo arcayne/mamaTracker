@@ -1,15 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import {
-  admin, createTestDevice, getAlerts, getDevice, HOUR, it, must, resetDb, setDevice,
-} from "./helpers.ts";
-import { apply, at, SELF, setMark, snapshot } from "./curation_helpers.ts";
+import { admin, getAlerts, getDevice, HOUR, it, must, openKinds, setDevice } from "./helpers.ts";
+import { apply, at, freshDevice, GAME, SELF, setMark, snapshot } from "./curation_helpers.ts";
 
-const GAME = "com.example.game";
-
-async function arrange(): Promise<string> {
-  await resetDb();
-  return await createTestDevice();
-}
 
 async function counts(deviceId: string): Promise<[string, string, number][]> {
   const rows = must(
@@ -19,15 +11,10 @@ async function counts(deviceId: string): Promise<[string, string, number][]> {
   return rows.map((r) => [r.package, r.day, r.count]);
 }
 
-/** Kinds of the alerts that are still open, sorted. */
-async function openKinds(deviceId: string): Promise<string[]> {
-  return (await getAlerts(deviceId)).filter((a) => a.resolved_at === null).map((a) => a.kind).sort();
-}
-
 const count = (day: string, n: number) => ({ package: GAME, day, count: n });
 
 it("keeps the larger count for an app and day, so a resend never adds up", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   await apply(id, at(), { notification_counts: [count("2026-11-09", 4)] });
   await apply(id, at(HOUR), {
     notification_counts: [count("2026-11-09", 9), count("2026-11-10", 1)],
@@ -37,7 +24,7 @@ it("keeps the larger count for an app and day, so a resend never adds up", async
 });
 
 it("takes the larger of two counts for the same app and day in one block", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   await apply(id, at(), { notification_counts: [count("2026-11-09", 3), count("2026-11-09", 8)] });
   assertEquals(await counts(id), [[GAME, "2026-11-09", 8]]);
 });
@@ -49,7 +36,7 @@ for (
   ]
 ) {
   it(`${c.kind}: nothing until the state has been good once, then one alert, closed silently`, async () => {
-    const id = await arrange();
+    const id = await freshDevice();
     // Bad before it was ever good: a phone that is not set up yet, not a loss.
     assertEquals((await apply(id, at(), { [c.field]: false })).notification_ids, []);
     assertEquals(await openKinds(id), []);
@@ -74,7 +61,7 @@ for (
 }
 
 it("a state the phone does not report keeps its stored value and judges nothing", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   await apply(id, at(), { dnd_on: true, notification_access: true });
   await apply(id, at(HOUR), { dnd_on: false, notification_access: false });
   await apply(id, at(2 * HOUR));
@@ -83,19 +70,24 @@ it("a state the phone does not report keeps its stored value and judges nothing"
   assertEquals(await openKinds(id), ["dnd_off", "notification_access_lost"]);
 });
 
-it("the answer carries the marks of the apps still installed, and Seguiment as may-notify", async () => {
-  const id = await arrange();
+it("the answer carries every mark, also of an app missing from the snapshot, and Seguiment as may-notify", async () => {
+  const id = await freshDevice();
   await apply(id, at(), { apps: snapshot(GAME, "com.whatsapp", "com.example.gone") });
   await setMark(id, GAME, "silent");
   await setMark(id, "com.whatsapp", "may_notify");
   await setMark(id, "com.example.gone", "silent");
   await setMark(id, SELF, "silent"); // even a wrong mark on Seguiment is overruled
+  // An app can be missing from one snapshot while it is being updated. Leaving its mark out
+  // would make the phone treat it as unmarked, and clear its notifications.
   const out = await apply(id, at(HOUR), { apps: snapshot(GAME, "com.whatsapp") });
-  assertEquals(out.marks, { [GAME]: "silent", "com.whatsapp": "may_notify", [SELF]: "may_notify" });
+  assertEquals(out.marks, {
+    [GAME]: "silent", "com.whatsapp": "may_notify", "com.example.gone": "silent",
+    [SELF]: "may_notify",
+  });
 });
 
 it("the answer carries the clearing switch", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   assertEquals((await apply(id, at())).clearing, false);
   await setDevice(id, { clearing: true });
   assertEquals((await apply(id, at(HOUR))).clearing, true);

@@ -3,11 +3,12 @@ import {
   admin, anonClient, createTestDevice, ensureUser, getDevice, HOUR, it, makeAdmin, must, resetDb,
   signIn,
 } from "./helpers.ts";
-import { announced, apply, at, getApps, snapshot, strays } from "./curation_helpers.ts";
+import {
+  announced, app, apply, at, GAME, getApps, SELF, snapshot, strays,
+} from "./curation_helpers.ts";
 
 const ADMIN_EMAIL = "admin1@test.local";
 const OUTSIDER_EMAIL = "outsider@test.local";
-const GAME = "com.example.game";
 const CURATION_COLUMNS = "id, curation_at, apps_at, dnd_on, dnd_seen_on_at, " +
   "notification_access, notification_access_seen_at, clearing";
 
@@ -111,6 +112,46 @@ it("set_clearing refuses to switch on while no app may notify, then switches on 
 
   assertEquals(must(await client.rpc("set_clearing", { p_device_id: deviceId, p_on: false })), true);
   assertEquals((await getDevice(deviceId)).clearing, false);
+});
+
+it("marking Seguiment itself or an app that came with the phone does not unlock clearing", async () => {
+  const { deviceId } = await arrange();
+  await apply(deviceId, at(2 * HOUR), {
+    apps: snapshot("com.whatsapp", GAME, app("com.android.calendar", { system: true })),
+  });
+  const { client } = await signIn(ADMIN_EMAIL);
+  const on = { p_device_id: deviceId, p_on: true };
+  must(await client.rpc("set_app_mark", mark(deviceId, SELF, "may_notify")));
+  must(await client.rpc("set_app_mark", mark(deviceId, "com.android.calendar", "may_notify")));
+  // Neither is at risk from clearing, so neither shows that her own apps have been marked.
+  assertEquals((await client.rpc("set_clearing", on)).error?.code, "22023");
+  must(await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", "may_notify")));
+  assertEquals(must(await client.rpc("set_clearing", on)), true);
+  // And they do not count as "another app that may notify" when the last real one is changed.
+  const res = await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", "silent"));
+  assertEquals(res.error?.code, "22023");
+});
+
+it("set_app_mark refuses to take away the last may-notify mark while clearing is on", async () => {
+  const { deviceId } = await arrange();
+  const { client } = await signIn(ADMIN_EMAIL);
+  const markOf = async (pkg: string) => (await getApps(deviceId)).find((a) => a.package === pkg)!.mark;
+  must(await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", "may_notify")));
+  must(await client.rpc("set_clearing", { p_device_id: deviceId, p_on: true }));
+  for (const m of ["silent", null]) {
+    const res = await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", m));
+    assertEquals(res.error?.code, "22023", String(m));
+  }
+  assertEquals(await markOf("com.whatsapp"), "may_notify");
+  // Marking it "may notify" again, or marking another app, is no loss and goes through.
+  assertEquals(must(await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", "may_notify"))), true);
+  assertEquals(must(await client.rpc("set_app_mark", mark(deviceId, GAME, "may_notify"))), true);
+  // With a second app allowed to notify, the first may change.
+  assertEquals(must(await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", "silent"))), true);
+  // And with clearing off, the last one may go too.
+  must(await client.rpc("set_clearing", { p_device_id: deviceId, p_on: false }));
+  assertEquals(must(await client.rpc("set_app_mark", mark(deviceId, GAME, null))), true);
+  assertEquals(await markOf(GAME), null);
 });
 
 it("set_clearing returns false for an unknown device and refuses everyone but an admin", async () => {

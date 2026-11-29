@@ -37,6 +37,7 @@ const INTERNAL: [string, Record<string, unknown>][] = [
   ["invoke_watchdog", {}],
   ["cfg_self_package", {}],
   ["cfg_stray_alert_cap", {}],
+  ["cfg_stray_reannounce_after", {}],
   ["announce_stray", { p_device_id: ID, p_package: "com.example.game", p_now: NOW }],
   ["curation_apply", { p_device_id: ID, p_now: NOW, p_curation: {} }],
   ["purge_curation", { p_now: NOW }],

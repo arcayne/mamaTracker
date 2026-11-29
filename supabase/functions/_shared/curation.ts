@@ -1,5 +1,5 @@
 import { MAX_APPS, MAX_COUNT_ROWS } from "./constants.ts";
-import { absent, isObject, isText, parseTime } from "./validate.ts";
+import { absent, isObject, parseTime } from "./validate.ts";
 
 /** One installed app. */
 export interface AppIn {
@@ -37,29 +37,46 @@ const DAY_MS = 86_400_000;
 const COUNT_PAST_DAYS = 40;
 const COUNT_AHEAD_DAYS = 2;
 
+/** A state counts only when it is a boolean; anything else is "not reported". */
+function asBoolean(v: unknown): boolean | null {
+  return typeof v === "boolean" ? v : null;
+}
+
+/**
+ * A label the database can store, or the package when there is none. A label is never a reason
+ * to refuse a snapshot: refusing one hides every new app until the phone's app is fixed. So a
+ * long label is cut (by characters, never through the middle of one), a NUL is dropped, and a
+ * lone half of a surrogate pair, which Postgres refuses in JSON, is replaced.
+ */
+function cleanLabel(v: unknown, fallback: string): string {
+  if (typeof v !== "string") return fallback;
+  const label = [...v.toWellFormed().replaceAll("\u0000", "")].slice(0, MAX_LABEL).join("");
+  return label.trim() === "" ? fallback : label;
+}
+
 function isPackage(v: unknown): v is string {
   return typeof v === "string" && v.length <= MAX_PACKAGE && PACKAGE.test(v);
 }
 
 /**
- * The snapshot, or null if any app in it is flawed. A snapshot is all or nothing: one read in
- * part would make the apps left out look removed, and they would be announced again later.
+ * The snapshot, or null if any app in it has no usable package name or `system` flag. A snapshot
+ * is all or nothing: one read in part would make the apps left out look removed.
  */
-function parseApps(raw: unknown, now: Date): AppIn[] | null {
+function parseApps(raw: unknown): AppIn[] | null {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_APPS) return null;
   const apps = new Map<string, AppIn>();
   for (const a of raw) {
-    if (!isObject(a) || !isPackage(a.package) || !isText(a.label, MAX_LABEL)) return null;
-    if (typeof a.system !== "boolean") return null;
+    if (!isObject(a) || !isPackage(a.package) || typeof a.system !== "boolean") return null;
     if (apps.has(a.package)) continue; // the first occurrence of a package wins
     const installed = parseTime(a.installed_at);
     apps.set(a.package, {
       package: a.package,
-      label: a.label.trim() === "" ? a.package : a.label,
+      label: cleanLabel(a.label, a.package),
       system: a.system,
-      installed_at: installed === null
-        ? null
-        : new Date(Math.min(installed, now.getTime())).toISOString(),
+      // Stored as the phone gave it, even when it lies in the server's future. The database
+      // compares install times between snapshots to tell a new install from an update, so the
+      // value must be the same every time it is sent.
+      installed_at: installed === null ? null : new Date(installed).toISOString(),
     });
   }
   return [...apps.values()];
@@ -94,11 +111,9 @@ function parseCounts(raw: unknown, now: Date): CountIn[] {
 export function parseCuration(raw: unknown, now: Date): CurationIn | null {
   if (!isObject(raw)) return null;
   return {
-    apps: absent(raw.apps) ? null : parseApps(raw.apps, now),
+    apps: absent(raw.apps) ? null : parseApps(raw.apps),
     notification_counts: parseCounts(raw.notification_counts, now),
-    dnd_on: typeof raw.dnd_on === "boolean" ? raw.dnd_on : null,
-    notification_access: typeof raw.notification_access === "boolean"
-      ? raw.notification_access
-      : null,
+    dnd_on: asBoolean(raw.dnd_on),
+    notification_access: asBoolean(raw.notification_access),
   };
 }

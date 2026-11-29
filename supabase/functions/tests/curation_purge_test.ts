@@ -1,13 +1,8 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { admin, createTestDevice, DAY, it, must, resetDb } from "./helpers.ts";
-import { at, getApps } from "./curation_helpers.ts";
+import { admin, DAY, it, must } from "./helpers.ts";
+import { at, freshDevice, getApps } from "./curation_helpers.ts";
 
 // at(0) is 2026-11-09T12:00:00Z; 30 days before it is 2026-10-10.
-
-async function arrange(): Promise<string> {
-  await resetDb();
-  return await createTestDevice();
-}
 
 async function purge(now: string = at()) {
   return must(await admin.rpc("purge_curation", { p_now: now })) as {
@@ -16,7 +11,7 @@ async function purge(now: string = at()) {
 }
 
 it("removes counts for days more than 30 days back", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   const row = (day: string) => ({ device_id: id, package: "com.example.game", day, count: 1 });
   must(
     await admin.from("notification_counts")
@@ -30,7 +25,7 @@ it("removes counts for days more than 30 days back", async () => {
 });
 
 it("removes apps that left the phone more than 30 days ago, and keeps the rest", async () => {
-  const id = await arrange();
+  const id = await freshDevice();
   const row = (pkg: string, removedAt: string | null) => ({
     device_id: id, package: pkg, label: pkg, system: false, mark: "silent",
     first_seen_at: at(-60 * DAY), last_seen_at: at(-60 * DAY), removed_at: removedAt,
@@ -47,6 +42,6 @@ it("removes apps that left the phone more than 30 days ago, and keeps the rest",
 });
 
 it("does nothing on an empty database", async () => {
-  await arrange();
+  await freshDevice();
   assertEquals(await purge(), { notification_counts: 0, apps: 0 });
 });
