@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { alert, app, at, curation, device, NOW } from "../test/fakes";
 import {
-  alertLabel, appListStale, applyModeResult, curationQuiet, groupApps, isCurationKind, isLive,
+  alertLabel, appListGap, applyModeResult, curationQuiet, groupApps, isCurationKind, isLive,
   isStray, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
 } from "./state";
 import { DAY, HOUR, MIN } from "./time";
@@ -101,6 +101,12 @@ test("the three curation kinds are told from the tracking ones", () => {
     .map((k) => isCurationKind(k as never))).toEqual([false, false, false, false, false]);
 });
 
+test("a kind this build does not know is shown by its name and breaks nothing", () => {
+  // A newer backend can open an alert of a kind added after this page was built.
+  expect(alertLabel("future_kind" as never)).toBe("future_kind");
+  expect(isCurationKind("future_kind" as never)).toBe(false);
+});
+
 test("curation is quiet when the phone checked in more than 3 hours after its last curation block", () => {
   const quiet = (curationAt: string | null, lastIngestAt: string | null, kinds: string[] = []) =>
     curationQuiet(
@@ -123,22 +129,17 @@ test("curation is quiet when the phone checked in more than 3 hours after its la
   expect(quiet(at(-4 * HOUR), at(-MIN), ["location_off"])).toBe(true);
 });
 
-test("curation that could not be read is never called quiet or stale", () => {
-  expect(curationQuiet(null, at(-MIN), [])).toBe(false);
-  expect(appListStale(null)).toBe(false);
-});
-
-test("the app list is stale when curation arrives and the list does not", () => {
-  const stale = (appsAt: string | null, curationAt: string | null) =>
-    appListStale(curation({ apps_at: appsAt, curation_at: curationAt }));
-  expect(stale(at(-HOUR), at(-5 * MIN))).toBe(false);
-  expect(stale(at(-2 * DAY), at(0))).toBe(false); // exactly 2 days apart
-  expect(stale(at(-2 * DAY - MIN), at(0))).toBe(true);
+test("the app list is missing when curation arrives and the list does not", () => {
+  const gap = (appsAt: string | null, curationAt: string | null) =>
+    appListGap(curation({ apps_at: appsAt, curation_at: curationAt }));
+  expect(gap(at(-HOUR), at(-5 * MIN))).toBe(null);
+  expect(gap(at(-2 * DAY), at(0))).toBe(null); // exactly 2 days apart
+  expect(gap(at(-2 * DAY - MIN), at(0))).toBe("stopped");
   // Curation arrives and no list ever has: every list may be getting refused.
-  expect(stale(null, at(0))).toBe(true);
+  expect(gap(null, at(0))).toBe("never");
   // No curation at all: it is not set up, so nothing is missing yet.
-  expect(stale(null, null)).toBe(false);
-  expect(stale(at(-3 * DAY), null)).toBe(false);
+  expect(gap(null, null)).toBe(null);
+  expect(gap(at(-3 * DAY), null)).toBe(null);
 });
 
 test("apps fall into strays, her apps and those that came with the phone, noisiest first", () => {

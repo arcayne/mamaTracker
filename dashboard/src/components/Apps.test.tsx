@@ -24,11 +24,14 @@ function show(
 ) {
   const api = fakeApi({ apps: vi.fn(async () => LIST), ...overrides });
   const onClearingChanged = vi.fn();
-  render(
-    <Apps api={api} deviceId="d1" curation={state === null ? null : curation(state)} now={NOW}
-      onClearingChanged={onClearingChanged} />,
+  const page = (s: Partial<CurationState> | null) => (
+    <Apps api={api} deviceId="d1" curation={s === null ? null : curation(s)} now={NOW}
+      onClearingChanged={onClearingChanged} />
   );
-  return { api, onClearingChanged };
+  const { rerender } = render(page(state));
+  /** Shows the same tab again with another curation state, as a poll would. */
+  const update = (s: Partial<CurationState> | null) => rerender(page(s));
+  return { api, onClearingChanged, update };
 }
 
 /** The list items under the heading that starts with `name`. */
@@ -96,19 +99,30 @@ test("clearing a mark makes the app a stray again", async () => {
 
 test("a refused mark shows the reason and changes nothing", async () => {
   const reason = "This is the last app that may notify. Switch clearing off before changing it.";
-  show({}, { setAppMark: vi.fn(async () => { throw new Error(reason); }) });
+  const setAppMark = vi.fn<() => Promise<boolean>>()
+    .mockRejectedValueOnce(new Error(reason))
+    .mockResolvedValue(true);
+  show({}, { setAppMark });
   await group("Strays (2)");
   await userEvent.click(screen.getByRole("button", { name: "Silent: WhatsApp" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(reason);
-  expect((await group("Her apps (3)"))[0]).toHaveTextContent("May notify");
+  // On the app's own line, next to the button that was pressed, not at the top of the tab.
+  const whatsapp = (await group("Her apps (3)"))[0];
+  expect(await within(whatsapp).findByRole("alert")).toHaveTextContent(reason);
+  expect(whatsapp).toHaveTextContent("May notify");
+  expect(screen.getAllByRole("alert").length).toBe(1);
+  // The next action clears it.
+  await userEvent.click(screen.getByRole("button", { name: "Clear mark: Cards" }));
+  // Cards is a stray again, so two of her apps are left; WhatsApp's line no longer complains.
+  expect(within((await group("Her apps (2)"))[0]).queryByRole("alert")).toBe(null);
 });
 
 test("a mark for an app that has left the list says so", async () => {
   show({}, { setAppMark: vi.fn(async () => false) });
   await group("Strays (2)");
   await userEvent.click(screen.getByRole("button", { name: "Silent: Quiz" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("That app is no longer in the phone's list.");
-  expect((await group("Strays (2)")).length).toBe(2);
+  const quiz = (await group("Strays (2)"))[0];
+  expect(await within(quiz).findByRole("alert"))
+    .toHaveTextContent("That app is no longer in the phone's list.");
 });
 
 test("the clearing switch is changed on the server and the caller is told", async () => {
@@ -134,6 +148,47 @@ test("a refusal to switch clearing on shows the reason and tells nobody", async 
   await userEvent.click(screen.getByRole("button", { name: "Switch clearing on" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(reason);
   expect(onClearingChanged).not.toHaveBeenCalled();
+});
+
+test("a new list from the phone replaces the one on screen without blanking it", async () => {
+  const NEWER: AppsData = {
+    apps: [...LIST.apps, app({ package: "com.example.atlas", label: "Atlas" })],
+    counts: LIST.counts,
+  };
+  let arrive = () => {};
+  const apps = vi.fn<() => Promise<AppsData>>()
+    .mockResolvedValueOnce(LIST)
+    .mockImplementationOnce(() => new Promise((resolve) => { arrive = () => resolve(NEWER); }));
+  const { update } = show({ apps_at: at(-HOUR) }, { apps });
+  await group("Strays (2)");
+  await userEvent.click(screen.getByRole("button", { name: "Silent: Candy Game" }));
+  await group("Strays (1)");
+  // A poll brings the same list time: nothing is loaded.
+  update({ apps_at: at(-HOUR), dnd_on: false });
+  expect(apps).toHaveBeenCalledTimes(1);
+  // A new list is on its way: the old one stays on screen meanwhile, so the admin keeps
+  // their place. (The phone may send a list with every check-in.)
+  update({ apps_at: at(0) });
+  expect(apps).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Loading…")).toBe(null);
+  expect((await group("Strays (1)")).length).toBe(1);
+  // It has arrived: the page shows what the server says, the new stray included.
+  arrive();
+  const strays = await group("Strays (3)");
+  expect(strays.some((li) => li.textContent!.includes("Atlas"))).toBe(true);
+});
+
+test("Reload empties the list while it loads, so a press is seen to do something", async () => {
+  let arrive = () => {};
+  const apps = vi.fn<() => Promise<AppsData>>()
+    .mockResolvedValueOnce(LIST)
+    .mockImplementationOnce(() => new Promise((resolve) => { arrive = () => resolve(LIST); }));
+  show({}, { apps });
+  await group("Strays (2)");
+  await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(await screen.findByText("Loading…")).toBeInTheDocument();
+  arrive();
+  expect((await group("Strays (2)")).length).toBe(2);
 });
 
 test("the state the phone reported is shown, and what it has not reported", () => {

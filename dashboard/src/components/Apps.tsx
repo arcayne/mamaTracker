@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { COUNT_DAYS, SELF_PACKAGE } from "../lib/config";
-import { groupApps } from "../lib/state";
+import { type AppGroups, groupApps } from "../lib/state";
 import { ageText } from "../lib/time";
 import type { Api, AppRow, CurationState, Mark } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
@@ -17,10 +17,28 @@ interface Props {
 
 /** A button on an app's line: what it says, and the mark it sets (null clears the mark). */
 type Action = [label: string, mark: Mark | null];
+/** What an app's line says about the app, and the buttons it offers. */
+type Row = [state: string, actions: Action[]];
+/** Why the last change did not go through, and the app it was about (null: the clearing switch). */
+type Failure = { pkg: string | null; text: string };
 
 const MARK_TEXT: Record<Mark, string> = { may_notify: "May notify", silent: "Silent" };
 const TO_MAY_NOTIFY: Action = ["May notify", "may_notify"];
 const TO_SILENT: Action = ["Silent", "silent"];
+
+const strayRow = (): Row => ["Not one of her apps", [TO_MAY_NOTIFY, TO_SILENT]];
+
+/** Seguiment's own row offers nothing: the phone always lets it notify. */
+function hersRow(a: AppRow): Row {
+  if (a.package === SELF_PACKAGE || a.mark === null) return ["Always may notify", []];
+  return [MARK_TEXT[a.mark], [a.mark === "silent" ? TO_MAY_NOTIFY : TO_SILENT, ["Clear mark", null]]];
+}
+
+/** An app that came with the phone is left alone unless it is marked silent. */
+function systemRow(a: AppRow): Row {
+  if (a.mark === "silent") return [MARK_TEXT.silent, [["Leave alone", null]]];
+  return [a.mark === null ? "Left alone" : MARK_TEXT[a.mark], [TO_SILENT]];
+}
 
 function reported(value: boolean | null, yes: string, no: string): string {
   if (value === null) return "Not reported yet";
@@ -32,70 +50,107 @@ function countText(n: number | undefined): string {
   return `${n} ${n === 1 ? "notification" : "notifications"} in ${COUNT_DAYS} days`;
 }
 
-interface LineProps {
-  app: AppRow;
-  count: number | undefined;
-  /** What holds for this app now: its mark, or why it has none. */
-  state: string;
-  actions: Action[];
+interface ListProps {
+  groups: AppGroups;
+  counts: Record<string, number>;
   disabled: boolean;
-  onMark(mark: Mark | null): void;
+  failure: Failure | null;
+  onMark(pkg: string, mark: Mark | null): void;
 }
 
-function AppLine({ app, count, state, actions, disabled, onMark }: LineProps) {
+/** The three groups of apps. A failure is shown on the line of the app it was about. */
+function AppList({ groups, counts, disabled, failure, onMark }: ListProps) {
+  const lines = (apps: AppRow[], row: (a: AppRow) => Row) => (
+    <ul className="apps">
+      {apps.map((a) => {
+        const [state, actions] = row(a);
+        return (
+          <li key={a.package}>
+            <strong>{a.label}</strong>
+            <span className="pkg">{a.package}</span>
+            <span>{state}</span>
+            <span>{countText(counts[a.package])}</span>
+            {actions.map(([label, mark]) => (
+              <button key={label} type="button" className="quiet" disabled={disabled}
+                aria-label={`${label}: ${a.label}`} onClick={() => onMark(a.package, mark)}>
+                {label}
+              </button>
+            ))}
+            {failure?.pkg === a.package && <p role="alert" className="error">{failure.text}</p>}
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
-    <li>
-      <strong>{app.label}</strong>
-      <span className="pkg">{app.package}</span>
-      <span>{state}</span>
-      <span>{countText(count)}</span>
-      {actions.map(([label, mark]) => (
-        <button key={label} type="button" className="quiet" disabled={disabled}
-          aria-label={`${label}: ${app.label}`} onClick={() => onMark(mark)}>
-          {label}
-        </button>
-      ))}
-    </li>
+    <>
+      <section className="card">
+        <h2>Strays ({groups.strays.length})</h2>
+        {groups.strays.length === 0
+          ? <p>No strays: every app that someone installed has a mark.</p>
+          : lines(groups.strays, strayRow)}
+      </section>
+      <section className="card">
+        <h2>Her apps ({groups.hers.length})</h2>
+        {lines(groups.hers, hersRow)}
+      </section>
+      <details className="card">
+        <summary>Came with the phone ({groups.system.length})</summary>
+        <p className="hint">Left alone unless marked silent.</p>
+        {lines(groups.system, systemRow)}
+      </details>
+    </>
   );
 }
 
 /** The Apps tab (docs/curation/contract.md, section 3). */
 export function Apps({ api, deviceId, curation, now, onClearingChanged }: Props) {
-  const { data, error, reload } = useLoad(
+  // The list is refreshed whenever the phone has sent a new one. `apps_at` comes with every
+  // poll, so without this the header would say "Received just now" above an old list. It is a
+  // refresh, not a new load: the phone may send a list with every check-in, and the list on
+  // screen must not blank under the admin's hands each time.
+  const appsAt = curation?.apps_at ?? null;
+  const { data, error, reload, update } = useLoad(
     () => api.apps(deviceId, Date.now()), [api, deviceId], "Could not load the apps. Try again.",
+    [appsAt],
   );
-  /** Marks changed since the list was loaded, by package. They are shown without a new load. */
-  const [changed, setChanged] = useState<Record<string, Mark | null>>({});
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  // This component renders again every second with the clock; the sorting is done once per list.
+  const groups = useMemo(() => (data === null ? null : groupApps(data)), [data]);
 
-  async function act(work: () => Promise<string | null>, fallback: string) {
+  /** Runs one change. `work` answers null, or the reason the server gave for not doing it. */
+  async function act(pkg: string | null, work: () => Promise<string | null>) {
     setBusy(true);
     setFailure(null);
     try {
-      setFailure(await work());
+      const text = await work();
+      if (text !== null) setFailure({ pkg, text });
     } catch (e) {
-      setFailure(e instanceof Error ? e.message : fallback);
+      setFailure({ pkg, text: e instanceof Error ? e.message : "That did not work. Try again." });
     } finally {
       setBusy(false);
     }
   }
 
   const mark = (pkg: string, value: Mark | null) =>
-    act(async () => {
+    act(pkg, async () => {
       if (!(await api.setAppMark(deviceId, pkg, value))) {
         return "That app is no longer in the phone's list. Reload to see the current one.";
       }
-      setChanged((c) => ({ ...c, [pkg]: value }));
+      // Shown from the server's answer: the list is not loaded again for one changed mark.
+      update((d) => ({
+        ...d, apps: d.apps.map((a) => (a.package === pkg ? { ...a, mark: value } : a)),
+      }));
       return null;
-    }, "The mark could not be saved. Try again.");
+    });
 
   const switchClearing = (on: boolean) =>
-    act(async () => {
+    act(null, async () => {
       if (!(await api.setClearing(deviceId, on))) return "The device was not found. Reload the page.";
       onClearingChanged(on);
       return null;
-    }, "Clearing could not be changed. Try again.");
+    });
 
   if (curation === null) {
     return (
@@ -106,15 +161,6 @@ export function Apps({ api, deviceId, curation, now, onClearingChanged }: Props)
     );
   }
 
-  const groups = data === null ? null : groupApps({
-    apps: data.apps.map((a) => (a.package in changed ? { ...a, mark: changed[a.package] } : a)),
-    counts: data.counts,
-  });
-  const line = (app: AppRow, state: string, actions: Action[]) => (
-    <AppLine key={app.package} app={app} count={data?.counts[app.package]} state={state}
-      actions={actions} disabled={busy} onMark={(m) => void mark(app.package, m)} />
-  );
-
   return (
     <>
       <dl className="card status">
@@ -123,7 +169,7 @@ export function Apps({ api, deviceId, curation, now, onClearingChanged }: Props)
         <dt>Notification access</dt>
         <dd>{reported(curation.notification_access, "Granted", "Not granted")}</dd>
         <dt>App list</dt>
-        <dd>{curation.apps_at === null ? "Not received yet" : `Received ${ageText(curation.apps_at, now)}`}</dd>
+        <dd>{appsAt === null ? "Not received yet" : `Received ${ageText(appsAt, now)}`}</dd>
         <dt>Clearing</dt>
         <dd>{curation.clearing ? "On" : "Off"}</dd>
       </dl>
@@ -142,56 +188,21 @@ export function Apps({ api, deviceId, curation, now, onClearingChanged }: Props)
           "may notify" has its full effect only once the app is also allowed through Do Not Disturb
           on the phone itself.
         </p>
-        {failure && <p role="alert" className="error">{failure}</p>}
+        {failure?.pkg === null && <p role="alert" className="error">{failure.text}</p>}
       </section>
       <div className="card row">
         <h2>Apps on the phone</h2>
-        <button type="button" className="quiet" onClick={() => { setChanged({}); reload(); }}>
-          Reload
-        </button>
+        <button type="button" className="quiet" onClick={reload}>Reload</button>
       </div>
       {error && <p role="alert" className="banner">{error}</p>}
-      {groups === null && error === null && <p className="card">Loading…</p>}
-      {data !== null && data.apps.length === 0 && (
-        <p className="card">The phone has not sent its list of apps yet.</p>
-      )}
-      {groups !== null && data !== null && data.apps.length > 0 && (
-        <>
-          <section className="card">
-            <h2>Strays ({groups.strays.length})</h2>
-            {groups.strays.length === 0
-              ? <p>No strays: every app that someone installed has a mark.</p>
-              : (
-                <ul className="apps">
-                  {groups.strays.map((a) => line(a, "Not one of her apps", [TO_MAY_NOTIFY, TO_SILENT]))}
-                </ul>
-              )}
-          </section>
-          <section className="card">
-            <h2>Her apps ({groups.hers.length})</h2>
-            <ul className="apps">
-              {groups.hers.map((a) =>
-                // Seguiment's own row: the phone always lets it notify, so there is nothing to choose.
-                a.package === SELF_PACKAGE || a.mark === null
-                  ? line(a, "Always may notify", [])
-                  : line(a, MARK_TEXT[a.mark], [
-                    a.mark === "silent" ? TO_MAY_NOTIFY : TO_SILENT, ["Clear mark", null],
-                  ])
-              )}
-            </ul>
-          </section>
-          <details className="card">
-            <summary>Came with the phone ({groups.system.length})</summary>
-            <p className="hint">Left alone unless marked silent.</p>
-            <ul className="apps">
-              {groups.system.map((a) =>
-                a.mark === "silent"
-                  ? line(a, "Silent", [["Leave alone", null]])
-                  : line(a, a.mark === null ? "Left alone" : MARK_TEXT[a.mark], [TO_SILENT])
-              )}
-            </ul>
-          </details>
-        </>
+      {data === null && error === null && <p className="card">Loading…</p>}
+      {data !== null && groups !== null && (
+        data.apps.length === 0
+          ? <p className="card">The phone has not sent its list of apps yet.</p>
+          : (
+            <AppList groups={groups} counts={data.counts} disabled={busy} failure={failure}
+              onMark={(pkg, m) => void mark(pkg, m)} />
+          )
       )}
     </>
   );

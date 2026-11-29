@@ -57,28 +57,34 @@ export function applyModeResult(d: Device, result: SetModeResult): Device {
   };
 }
 
-const LABELS: Record<AlertKind, string> = {
-  sos: "SOS",
-  silent: "Phone silent",
-  stale_location: "Location is old",
-  location_off: "Location switched off",
-  permission_lost: "Location permission lost",
-  stray: "New app installed",
-  notification_access_lost: "Notification access lost",
-  dnd_off: "Do Not Disturb is off",
+/** What the page knows about each kind of alert. A new kind does not compile until it is here. */
+type KindFacts = { label: string; curation?: true };
+
+const KINDS: Record<AlertKind, KindFacts> = {
+  sos: { label: "SOS" },
+  silent: { label: "Phone silent" },
+  stale_location: { label: "Location is old" },
+  location_off: { label: "Location switched off" },
+  permission_lost: { label: "Location permission lost" },
+  stray: { label: "New app installed", curation: true },
+  notification_access_lost: { label: "Notification access lost", curation: true },
+  dnd_off: { label: "Do Not Disturb is off", curation: true },
 };
 
-export function alertLabel(kind: AlertKind): string {
-  return LABELS[kind];
-}
+/**
+ * The facts of a kind, or undefined for one this build does not know: a newer backend can open
+ * an alert of a kind added after the page was built, and the page must not break on it.
+ */
+const facts = (kind: AlertKind): KindFacts | undefined => KINDS[kind];
 
-const CURATION_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>([
-  "stray", "notification_access_lost", "dnd_off",
-]);
+/** The kind's name for the admin. An unknown kind is shown by its own name. */
+export function alertLabel(kind: AlertKind): string {
+  return facts(kind)?.label ?? kind;
+}
 
 /** Kinds about the phone's upkeep. Such an alert says nothing about where the phone is. */
 export function isCurationKind(kind: AlertKind): boolean {
-  return CURATION_KINDS.has(kind);
+  return facts(kind)?.curation === true;
 }
 
 /**
@@ -96,23 +102,24 @@ export function isStray(app: Pick<AppRow, "package" | "system" | "mark">): boole
  * While an SOS is open the phone's curation is skipped on purpose, so nothing is said then.
  */
 export function curationQuiet(
-  c: CurationState | null,
+  c: CurationState,
   lastIngestAt: string | null,
   openAlerts: Pick<Alert, "kind">[],
 ): boolean {
-  if (c === null || c.curation_at === null || lastIngestAt === null) return false;
+  if (c.curation_at === null || lastIngestAt === null) return false;
   if (openAlerts.some((a) => a.kind === "sos" || a.kind === "silent")) return false;
   return Date.parse(lastIngestAt) - Date.parse(c.curation_at) > CURATION_QUIET_MS;
 }
 
 /**
- * Curation arrives but the list of apps does not, so a new app would go unnoticed: either no
- * list has ever come, or curation kept arriving for too long after the last one.
+ * Whether curation arrives while the list of apps does not, so that a new app would go
+ * unnoticed. "never": no list has ever come. "stopped": curation kept arriving for too long
+ * after the last one. null: nothing is missing.
  */
-export function appListStale(c: CurationState | null): boolean {
-  if (c === null || c.curation_at === null) return false;
-  if (c.apps_at === null) return true;
-  return Date.parse(c.curation_at) - Date.parse(c.apps_at) > APPS_STALE_MS;
+export function appListGap(c: CurationState): "never" | "stopped" | null {
+  if (c.curation_at === null) return null;
+  if (c.apps_at === null) return "never";
+  return Date.parse(c.curation_at) - Date.parse(c.apps_at) > APPS_STALE_MS ? "stopped" : null;
 }
 
 export interface AppGroups {
@@ -124,10 +131,13 @@ export interface AppGroups {
   system: AppRow[];
 }
 
+/** One collator for every comparison of names: far cheaper than `localeCompare` in a sort. */
+const byName = new Intl.Collator();
+
 /** The app list in the three groups the Apps tab shows, each with the noisiest app first. */
 export function groupApps({ apps, counts }: AppsData): AppGroups {
   const sorted = [...apps].sort((a, b) =>
-    (counts[b.package] ?? 0) - (counts[a.package] ?? 0) || a.label.localeCompare(b.label)
+    (counts[b.package] ?? 0) - (counts[a.package] ?? 0) || byName.compare(a.label, b.label)
   );
   return {
     strays: sorted.filter(isStray),

@@ -16,7 +16,10 @@ export const DEVICE_COLUMNS =
 const FIX_COLUMNS = "id, location_time, lat, lon, accuracy_m, fresh, battery_pct, mode";
 const ALERT_COLUMNS =
   "id, kind, opened_at, resolved_at, resolved_by, lat, lon, position_time, battery_pct";
-/** The alerts log also names the app of a stray row. Home's open alerts never hold one. */
+/**
+ * The alerts log also names the app of a stray row. Home's open alerts never hold one. A backend
+ * without the curation update refuses this column, so `alerts()` falls back to ALERT_COLUMNS.
+ */
 const ALERT_LOG_COLUMNS = `${ALERT_COLUMNS}, subject`;
 /**
  * The curation columns of `devices`, read in a query of their own: a backend that does not have
@@ -37,8 +40,11 @@ const CLEARING_REFUSALS: Record<string, string> = {
   "42501": NOT_ADMIN,
 };
 
-export function must<T>(res: { data: T | null; error: { message: string } | null }): T {
-  if (res.error) throw new Error(res.error.message);
+type Failed = { message: string; code?: string };
+
+/** The value of a read, or an Error that carries the database's error code as `code`. */
+export function must<T>(res: { data: T | null; error: Failed | null }): T {
+  if (res.error) throw Object.assign(new Error(res.error.message), { code: res.error.code });
   return res.data as T;
 }
 
@@ -53,10 +59,13 @@ export function refusal(
   byCode: Record<string, string>,
   fallback: string,
 ): string {
-  return (error.code !== undefined && byCode[error.code]) || fallback;
+  return byCode[error.code ?? ""] ?? fallback;
 }
 
-type Rows<T> = { data: T[] | null; error: { message: string } | null };
+type Rows<T> = { data: T[] | null; error: Failed | null };
+type CountRow = { package: string; count: number };
+/** Postgres's code for a column that does not exist: the mark of a backend one update behind. */
+const NO_SUCH_COLUMN = "42703";
 
 /** Reads a whole result that may be longer than one response, page by page. */
 async function allPages<T>(page: (from: number, to: number) => PromiseLike<Rows<T>>): Promise<T[]> {
@@ -77,6 +86,18 @@ export function createApi(client: SupabaseClient): Api {
       .lt("created_at", new Date(nowMs - TELEGRAM_GRACE_MS).toISOString());
     if (res.error) throw new Error(res.error.message);
     return (res.count ?? 0) > 0;
+  }
+
+  /** Calls an admin function that answers true or false. A refusal is thrown in plain words. */
+  async function change(
+    fn: string,
+    args: Record<string, unknown>,
+    refusals: Record<string, string>,
+    fallback: string,
+  ): Promise<boolean> {
+    const res = await client.rpc(fn, args);
+    if (res.error) throw new Error(refusal(res.error, refusals, fallback));
+    return res.data === true;
   }
 
   async function watchdogLastOk(): Promise<string | null> {
@@ -158,10 +179,21 @@ export function createApi(client: SupabaseClient): Api {
     },
 
     async alerts(deviceId) {
-      return await allPages<Alert>((first, last) =>
-        client.from("alerts").select(ALERT_LOG_COLUMNS).eq("device_id", deviceId)
-          .order("opened_at", { ascending: false }).order("id").range(first, last) as PromiseLike<Rows<Alert>>
-      );
+      const read = (columns: string) =>
+        allPages<Alert>((first, last) =>
+          client.from("alerts").select(columns).eq("device_id", deviceId)
+            .order("opened_at", { ascending: false }).order("id")
+            .range(first, last) as unknown as PromiseLike<Rows<Alert>>
+        );
+      try {
+        return await read(ALERT_LOG_COLUMNS);
+      } catch (e) {
+        // A backend without the curation update has no `subject` column. The log must still
+        // load there, without the app names. Like `orNull` in `home()`, this is the page doing
+        // without what an older backend lacks; any other failure is a failure.
+        if ((e as { code?: string }).code !== NO_SUCH_COLUMN) throw e;
+        return await read(ALERT_COLUMNS);
+      }
     },
 
     async setMode(deviceId, action: ModeAction) {
@@ -183,10 +215,10 @@ export function createApi(client: SupabaseClient): Api {
           client.from("apps").select(APP_COLUMNS).eq("device_id", deviceId)
             .is("removed_at", null).order("package").range(first, last) as PromiseLike<Rows<AppRow>>
         ),
-        allPages<{ package: string; count: number }>((first, last) =>
+        allPages<CountRow>((first, last) =>
           client.from("notification_counts").select("package, count").eq("device_id", deviceId)
             .gte("day", since).order("day").order("package")
-            .range(first, last) as PromiseLike<Rows<{ package: string; count: number }>>
+            .range(first, last) as PromiseLike<Rows<CountRow>>
         ),
       ]);
       const totals: Record<string, number> = {};
@@ -194,24 +226,18 @@ export function createApi(client: SupabaseClient): Api {
       return { apps, counts: totals };
     },
 
-    async setAppMark(deviceId, pkg, mark) {
-      const res = await client.rpc("set_app_mark", {
-        p_device_id: deviceId, p_package: pkg, p_mark: mark,
-      });
-      if (res.error) {
-        throw new Error(refusal(res.error, MARK_REFUSALS, "The mark could not be saved. Try again."));
-      }
-      return res.data === true;
+    setAppMark(deviceId, pkg, mark) {
+      return change(
+        "set_app_mark", { p_device_id: deviceId, p_package: pkg, p_mark: mark },
+        MARK_REFUSALS, "The mark could not be saved. Try again.",
+      );
     },
 
-    async setClearing(deviceId, on) {
-      const res = await client.rpc("set_clearing", { p_device_id: deviceId, p_on: on });
-      if (res.error) {
-        throw new Error(
-          refusal(res.error, CLEARING_REFUSALS, "Clearing could not be changed. Try again."),
-        );
-      }
-      return res.data === true;
+    setClearing(deviceId, on) {
+      return change(
+        "set_clearing", { p_device_id: deviceId, p_on: on },
+        CLEARING_REFUSALS, "Clearing could not be changed. Try again.",
+      );
     },
   };
 }

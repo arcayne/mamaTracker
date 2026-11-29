@@ -85,6 +85,7 @@ th { color: var(--muted); font-weight: 600; }
 .apps li .pkg { flex-basis: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
 .apps li button { min-height: 36px; padding: 4px 12px; }
 .apps li button:first-of-type { margin-left: auto; }
+.apps li .error { flex-basis: 100%; margin: 4px 0 0; }
 
 details.card summary { cursor: pointer; font-weight: 600; }
 details.card[open] summary { margin-bottom: 8px; }
