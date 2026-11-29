@@ -26,10 +26,10 @@ A full check-in (one that has a `status` object) may carry one more top-level fi
 |---|---|
 | `apps` | A **full** snapshot of the apps the phone reports, or absent when nothing changed. It must include Seguiment's own package; a snapshot without it is ignored. At most 2000 apps. One flawed app makes the server ignore the whole snapshot. |
 | `apps[].package` | Letters, digits, `_` and `.`, starting with a letter, at most 255 characters. |
-| `apps[].label` | The app's name on the phone, at most 100 characters. Blank becomes the package. |
+| `apps[].label` | The app's name on the phone, at most 100 characters. Cut a longer name before sending: one over-long label makes the server ignore the whole snapshot. Blank becomes the package. |
 | `apps[].system` | `true` for an app that came with the phone. Such an app is never a stray. |
 | `apps[].installed_at` | ISO 8601 with a zone and seconds, or `null`. |
-| `notification_counts` | Running totals: for each app and each of the phone's local days, how many notifications it has posted so far that day. Resend today's and yesterday's totals with every block; the server keeps the larger value. A flawed row is dropped alone. Days more than 40 back or 2 ahead are dropped. |
+| `notification_counts` | Running totals: for each app and each of the phone's local days, how many notifications it has posted so far that day. Resend today's and yesterday's totals with every block; the server keeps the larger value. A flawed row is dropped alone. Days more than 40 back or 2 ahead are dropped. A count may be at most 1,000,000, and only the first 5000 rows of a request are read. |
 | `dnd_on` | `true`, `false`, or `null` when unknown. Send `false` only after an attempt to switch Do Not Disturb back on has failed or is not possible. |
 | `notification_access` | `true`, `false`, or `null` when unknown. |
 
@@ -40,6 +40,7 @@ Rules the phone must follow:
 3. **Never put curation in the minimal form** (a check-in without `status`); it is not read there.
 4. A check-in that carries an SOS event has its curation block skipped. Send the block again with the next check-in.
 5. Nothing in the block can fail the check-in. A block the server cannot use is ignored and the fixes are still accepted.
+6. **Send a full snapshot at least once a day, changed or not.** Sending the same snapshot again changes nothing and announces nothing. The answer does not say whether a snapshot was used, and a snapshot the server ignores looks from outside exactly like "nothing changed". The daily snapshot keeps `apps_at` fresh, which is what lets the dashboard notice when snapshots stop arriving.
 
 ### What the phone gets back
 
@@ -98,6 +99,7 @@ Both answer error `42501` to anyone who is not an admin.
 
 What the dashboard must make plain to the admin:
 
+- **When the app list has stopped arriving.** If `apps_at` is more than two days old while `curation_at` is recent, the phone is checking in but its snapshots are not being sent or are being ignored. Show a warning: without one, a broken app list looks like "no new apps".
 - Whether clearing is on. While it is off, the phone clears nothing, whatever the marks say.
 - That a mark or the switch takes effect at the phone's next check-in, up to an hour later.
 - That marking a new app "may notify" has its full effect only once the app is also allowed through Do Not Disturb on the phone itself: the backend cannot change that list.
