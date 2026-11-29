@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { MIN } from "../lib/time";
-import { alert, at, home, NOW } from "../test/fakes";
+import { DAY, HOUR, MIN } from "../lib/time";
+import { alert, at, curation, home, NOW } from "../test/fakes";
 import { Banners } from "./Banners";
 
 test("a healthy backend shows no warning", () => {
@@ -74,5 +74,59 @@ test("an open SOS is announced where the alert list is not on screen", () => {
 
 test("nothing is claimed before the first load", () => {
   const { container } = render(<Banners data={null} error={null} now={NOW} loadedAt={NOW} showSos />);
+  expect(container).toBeEmptyDOMElement();
+});
+
+// Curation. In the fakes the phone last checked in 5 minutes ago.
+
+test("the curation warning shows when the phone checks in but has stopped reporting on curation", () => {
+  const data = home({ curation: curation({ curation_at: at(-5 * HOUR) }) });
+  render(<Banners data={data} error={null} now={NOW} loadedAt={NOW} showSos />);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "The phone has stopped reporting on its apps and notifications. " +
+      "What the Apps tab shows was last reported 5 h ago.",
+  );
+});
+
+test("no curation warning while an SOS is open: curation is skipped on purpose then", () => {
+  const data = home({
+    curation: curation({ curation_at: at(-5 * HOUR) }), openAlerts: [alert({ kind: "sos" })],
+  });
+  const { container } = render(
+    <Banners data={data} error={null} now={NOW} loadedAt={NOW} showSos={false} />,
+  );
+  expect(container).toBeEmptyDOMElement();
+});
+
+test("the app-list warning shows when curation arrives but the list of apps does not", () => {
+  const data = home({ curation: curation({ apps_at: at(-3 * DAY) }) });
+  render(<Banners data={data} error={null} now={NOW} loadedAt={NOW} showSos />);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "The phone's list of apps has stopped arriving, so a new app would go unnoticed. " +
+      "The last list came 3 days ago.",
+  );
+});
+
+test("the app-list warning also shows when no list has ever arrived", () => {
+  const data = home({ curation: curation({ apps_at: null }) });
+  render(<Banners data={data} error={null} now={NOW} loadedAt={NOW} showSos />);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "The phone reports on its notifications but has never sent its list of apps, " +
+      "so a new app would go unnoticed.",
+  );
+});
+
+test("neither curation warning is judged on old data", () => {
+  const data = home({ curation: curation({ curation_at: at(-5 * HOUR), apps_at: at(-9 * DAY) }) });
+  render(<Banners data={data} error={null} now={NOW} loadedAt={NOW - 2 * MIN} showSos />);
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts.length).toBe(1);
+  expect(alerts[0]).toHaveTextContent("Could not refresh.");
+});
+
+test("no curation warning when the curation state could not be read", () => {
+  const { container } = render(
+    <Banners data={home({ curation: null })} error={null} now={NOW} loadedAt={NOW} showSos />,
+  );
   expect(container).toBeEmptyDOMElement();
 });
