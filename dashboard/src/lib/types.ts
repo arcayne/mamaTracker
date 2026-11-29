@@ -46,6 +46,8 @@ export interface Alert {
   /** Time of that position. It can be older than the alert (spec 6.1). */
   position_time: string | null;
   battery_pct: number | null;
+  /** A stray row's package. Read only for the alerts log; absent among the open alerts. */
+  subject?: string | null;
 }
 
 export type Mark = "may_notify" | "silent";
@@ -92,6 +94,8 @@ export interface HomeData {
   telegramBroken: boolean;
   /** `watchdog_status.last_ok_at`. */
   watchdogLastOk: string | null;
+  /** null when there is no device, or when the curation columns could not be read. */
+  curation: CurationState | null;
 }
 
 export interface SetModeResult {
@@ -114,4 +118,10 @@ export interface Api {
   alerts(deviceId: string): Promise<Alert[]>;
   setMode(deviceId: string, action: ModeAction): Promise<SetModeResult>;
   acknowledgeSos(alertId: string): Promise<boolean>;
+  /** The apps on the phone and their notification counts (contract, section 3). */
+  apps(deviceId: string, nowMs: number): Promise<AppsData>;
+  /** False when the phone never reported that app. Rejects with the reason when refused. */
+  setAppMark(deviceId: string, pkg: string, mark: Mark | null): Promise<boolean>;
+  /** False for an unknown device. Rejects with the reason when refused. */
+  setClearing(deviceId: string, on: boolean): Promise<boolean>;
 }

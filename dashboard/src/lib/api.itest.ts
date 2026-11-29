@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { createApi, DEVICE_COLUMNS, must } from "./api";
+import { SELF_PACKAGE } from "./config";
 import { DAY, dayBounds, daysAgoLocal, HOUR, MIN } from "./time";
 import type { Api } from "./types";
 
@@ -100,6 +101,7 @@ test("home on an empty database", async () => {
   expect(await api.isAdmin()).toBe(true);
   expect(await api.home(NOW)).toEqual({
     device: null, fix: null, openAlerts: [], telegramBroken: false, watchdogLastOk: null,
+    curation: null,
   });
 });
 
@@ -227,4 +229,120 @@ test("signOut ends the session and the change is announced", async () => {
   expect(seen).toContain(false);
   expect(await api.hasSession()).toBe(false);
   await expect(api.isAdmin()).rejects.toThrow();
+});
+
+// Curation (docs/curation/contract.md, section 3). These need the backend's curation migrations.
+
+function appRow(deviceId: string, pkg: string, overrides: Record<string, unknown> = {}) {
+  return {
+    device_id: deviceId, package: pkg, label: pkg.split(".").pop(), system: false,
+    first_seen_at: at(-DAY), last_seen_at: at(-HOUR), ...overrides,
+  };
+}
+
+/** One device with Seguiment, two apps of hers, a stray, a removed app and a preinstalled one. */
+async function addApps(): Promise<string> {
+  const deviceId = await addDevice();
+  must(
+    await service.from("apps").insert([
+      appRow(deviceId, SELF_PACKAGE, { label: "Seguiment" }),
+      appRow(deviceId, "com.whatsapp", { label: "WhatsApp", mark: "may_notify" }),
+      appRow(deviceId, "com.example.cards", { label: "Cards", mark: "silent" }),
+      appRow(deviceId, "com.example.game", { label: "Candy Game" }),
+      appRow(deviceId, "com.example.gone", { label: "Gone", removed_at: at(-HOUR) }),
+      appRow(deviceId, "com.vendor.store", { label: "Store", system: true }),
+    ]).select("package"),
+  );
+  return deviceId;
+}
+
+test("the page's name for Seguiment's package is the database's", async () => {
+  expect(must(await service.rpc("cfg_self_package"))).toBe(SELF_PACKAGE);
+});
+
+test("home reads the curation state apart from the device", async () => {
+  const deviceId = await addDevice();
+  expect((await admin.api.home(NOW)).curation).toEqual({
+    curation_at: null, apps_at: null, dnd_on: null, notification_access: null, clearing: false,
+  });
+  must(
+    await service.from("devices").update({
+      curation_at: at(-MIN), apps_at: at(-HOUR), dnd_on: true, notification_access: false,
+      clearing: true,
+    }).eq("id", deviceId).select("id"),
+  );
+  const { curation } = await admin.api.home(NOW);
+  expect([curation?.dnd_on, curation?.notification_access, curation?.clearing])
+    .toEqual([true, false, true]);
+  expect(Date.parse(curation!.apps_at!)).toBe(Date.parse(at(-HOUR)));
+  expect((await admin.api.home(NOW)).device?.id).toBe(deviceId);
+});
+
+test("apps lists what is on the phone with each app's notifications of the last 7 days", async () => {
+  const deviceId = await addApps();
+  const count = (pkg: string, daysAgo: number, n: number) =>
+    ({ device_id: deviceId, package: pkg, day: daysAgoLocal(NOW, daysAgo), count: n });
+  must(
+    await service.from("notification_counts").insert([
+      count("com.example.game", 0, 5),
+      count("com.example.game", 6, 2),
+      count("com.example.game", 7, 100), // a day too old
+      count("com.whatsapp", 1, 9),
+    ]).select("day"),
+  );
+  const { apps, counts } = await admin.api.apps(deviceId, NOW);
+  expect(apps.map((a) => a.package)).toEqual([
+    "com.example.cards", "com.example.game", "com.vendor.store", "com.whatsapp", SELF_PACKAGE,
+  ]);
+  const game = apps.find((a) => a.package === "com.example.game")!;
+  expect([game.label, game.system, game.mark]).toEqual(["Candy Game", false, null]);
+  expect(counts).toEqual({ "com.example.game": 7, "com.whatsapp": 9 });
+});
+
+test("setAppMark changes a mark and says so; an unknown app is false", async () => {
+  const deviceId = await addApps();
+  expect(await admin.api.setAppMark(deviceId, "com.example.game", "silent")).toBe(true);
+  expect(await admin.api.setAppMark(deviceId, "com.example.nope", "silent")).toBe(false);
+  const { apps } = await admin.api.apps(deviceId, NOW);
+  expect(apps.find((a) => a.package === "com.example.game")!.mark).toBe("silent");
+  expect(await admin.api.setAppMark(deviceId, "com.example.game", null)).toBe(true);
+});
+
+test("setClearing is refused in plain words until an app someone installed may notify", async () => {
+  const deviceId = await addApps();
+  must(await service.from("apps").update({ mark: null }).eq("package", "com.whatsapp").select("package"));
+  await expect(admin.api.setClearing(deviceId, true)).rejects.toThrow(
+    "Mark at least one app that someone installed \"may notify\" first.",
+  );
+  expect(await admin.api.setAppMark(deviceId, "com.whatsapp", "may_notify")).toBe(true);
+  expect(await admin.api.setClearing(deviceId, true)).toBe(true);
+  expect((await admin.api.home(NOW)).curation?.clearing).toBe(true);
+  // With clearing on, the last app that may notify cannot lose its mark.
+  await expect(admin.api.setAppMark(deviceId, "com.whatsapp", "silent")).rejects.toThrow(
+    "This is the last app that may notify. Switch clearing off before changing it.",
+  );
+  expect(await admin.api.setClearing(deviceId, false)).toBe(true);
+  expect(await admin.api.setClearing(crypto.randomUUID(), false)).toBe(false);
+});
+
+test("someone who is not an admin is refused in plain words", async () => {
+  const deviceId = await addApps();
+  await expect(outsider.api.setAppMark(deviceId, "com.example.game", "silent")).rejects.toThrow(
+    "Only an admin can change this.",
+  );
+  await expect(outsider.api.setClearing(deviceId, false)).rejects.toThrow(
+    "Only an admin can change this.",
+  );
+});
+
+test("the alerts log names the app of a stray row", async () => {
+  const deviceId = await addDevice();
+  must(
+    await service.from("alerts").insert([
+      { device_id: deviceId, kind: "stray", subject: "com.example.game", opened_at: at(-MIN), resolved_at: at(-MIN) },
+      { device_id: deviceId, kind: "silent", opened_at: at(-HOUR) },
+    ]).select("id"),
+  );
+  const rows = await admin.api.alerts(deviceId);
+  expect(rows.map((a) => [a.kind, a.subject])).toEqual([["stray", "com.example.game"], ["silent", null]]);
 });

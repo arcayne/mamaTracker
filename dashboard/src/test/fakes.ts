@@ -55,7 +55,7 @@ export function app(overrides: Partial<AppRow> = {}): AppRow {
 export function home(overrides: Partial<HomeData> = {}): HomeData {
   return {
     device: device(), fix: fix(), openAlerts: [], telegramBroken: false,
-    watchdogLastOk: at(-2 * MIN), ...overrides,
+    watchdogLastOk: at(-2 * MIN), curation: curation(), ...overrides,
   };
 }
 
@@ -72,6 +72,9 @@ export function fakeApi(overrides: Partial<Api> = {}): Api {
     alerts: vi.fn(async () => []),
     setMode: vi.fn(async () => ({ mode: "live" as const, live_until: at(30 * MIN), push: "sent" as const })),
     acknowledgeSos: vi.fn(async () => true),
+    apps: vi.fn(async () => ({ apps: [], counts: {} })),
+    setAppMark: vi.fn(async () => true),
+    setClearing: vi.fn(async () => true),
     ...overrides,
   };
 }
