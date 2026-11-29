@@ -50,3 +50,14 @@ test("a failed acknowledgement is reported and the button works again", async ()
   expect(screen.getByRole("button", { name: "Acknowledge" })).toBeEnabled();
   expect(onChanged).not.toHaveBeenCalled();
 });
+
+test("a curation alert shows no position link; a tracking alert still does", () => {
+  render(
+    <OpenAlerts api={fakeApi()} now={NOW} onChanged={() => {}}
+      alerts={[alert({ id: "a1", kind: "dnd_off" }), alert({ id: "a2", kind: "location_off" })]} />,
+  );
+  const [dnd, location] = screen.getAllByRole("listitem");
+  expect(dnd).toHaveTextContent("Do Not Disturb is off");
+  expect(within(dnd).queryByRole("link")).toBe(null);
+  expect(within(location).getByRole("link")).toBeInTheDocument();
+});
