@@ -3,7 +3,8 @@ import type { Deps } from "../_shared/deps.ts";
 import { json } from "../_shared/http.ts";
 import { deliverAll } from "../_shared/notify.ts";
 import { normalizeToken, sha256Hex } from "../_shared/token.ts";
-import { parseRequest, type ParsedRequest } from "../_shared/validate.ts";
+import { isObject, parseRequest, type ParsedRequest } from "../_shared/validate.ts";
+import { applyCuration } from "./curation.ts";
 
 /** What the SQL function `ingest_apply` returns. */
 interface ApplyResult {
@@ -90,6 +91,14 @@ export async function handleIngest(req: Request, deps: Deps): Promise<Response> 
     ...result.notification_ids.map((id) => ({ id, attempts: 1 })),
   ]);
 
+  // Curation (docs/curation/contract.md). It comes after the tracking transaction and its
+  // messages, so nothing here can undo, delay or fail them. It waits for the next check-in
+  // when this one carries an SOS, came in the minimal form, or needed the SOS-alone retry.
+  const curation =
+    fixesStored && request.events.length === 0 && request.status !== null && isObject(raw)
+      ? await applyCuration(deps, deviceId, now, raw.curation)
+      : null;
+
   // Step 10: respond. Only a sent message or an acknowledgement stops the phone resending.
   const eventIds = request.events.map((e) => e.id);
   let notified: string[] = [];
@@ -108,5 +117,7 @@ export async function handleIngest(req: Request, deps: Deps): Promise<Response> 
     accepted_ids: [...eventIds, ...(fixesStored ? request.fixes.map((f) => f.id) : [])],
     rejected_ids: request.rejectedIds,
     notified_event_ids: notified,
+    // Present only when a curation block was stored: the phone keeps its marks otherwise.
+    ...(curation ? { curation } : {}),
   });
 }
