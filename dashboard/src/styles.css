@@ -76,3 +76,15 @@ input { font: inherit; min-height: 44px; padding: 8px 10px; border: 1px solid va
 table { width: 100%; border-collapse: collapse; display: table; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
 th { color: var(--muted); font-weight: 600; }
+
+.hint { color: var(--muted); font-size: 0.9rem; }
+
+.apps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.apps li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.apps li span { color: var(--muted); font-size: 0.9rem; }
+.apps li .pkg { flex-basis: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+.apps li button { min-height: 36px; padding: 4px 12px; }
+.apps li button:first-of-type { margin-left: auto; }
+
+details.card summary { cursor: pointer; font-weight: 600; }
+details.card[open] summary { margin-bottom: 8px; }
