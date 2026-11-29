@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { alert, device, fakeApi, home, LIVE } from "../test/fakes";
+import { alert, curation, device, fakeApi, home, LIVE } from "../test/fakes";
 import { Shell } from "./Shell";
 
 vi.mock("./MapView", () => ({ MapView: () => <div data-testid="map" /> }));
@@ -109,4 +109,24 @@ test("a mode change shows at once, even while the reload still brings the old ro
   expect(await screen.findByText(/Live tracking: \d+:\d\d left/)).toBeInTheDocument();
   expect(screen.getByText("Waiting for phone")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Start live tracking" })).not.toBeInTheDocument();
+});
+
+test("the Apps tab loads the phone's apps and shows a clearing change at once", async () => {
+  // The server remembers the switch, as the real one does, so the load that follows agrees.
+  let clearing = false;
+  const api = fakeApi({
+    home: vi.fn(async () => home({ curation: curation({ clearing }) })),
+    setClearing: vi.fn(async (_deviceId: string, on: boolean) => {
+      clearing = on;
+      return true;
+    }),
+  });
+  render(<Shell api={api} />);
+  await screen.findByText("Last contact");
+  fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
+  expect(await screen.findByText(/Clearing is off/)).toBeInTheDocument();
+  expect(vi.mocked(api.apps).mock.calls[0][0]).toBe("d1");
+  fireEvent.click(screen.getByRole("button", { name: "Switch clearing on" }));
+  expect(await screen.findByText(/Clearing is on/)).toBeInTheDocument();
+  expect(api.setClearing).toHaveBeenCalledWith("d1", true);
 });
