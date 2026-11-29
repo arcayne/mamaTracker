@@ -1,0 +1,5 @@
+#!/bin/sh
+# Refuses a commit that holds personal data, a live address or a key. See scripts/check-public.sh.
+top=$(git rev-parse --show-toplevel)
+"$top/scripts/check-public.sh" staged || exit 1
+"$top/scripts/check-public.sh" ident "$(git var GIT_AUTHOR_IDENT) $(git var GIT_COMMITTER_IDENT)" || exit 1

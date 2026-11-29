@@ -1,0 +1,24 @@
+.env*
+!*.example
+supabase/.temp/
+supabase/.branches/
+node_modules/
+*.keystore
+*.jks
+google-services.json
+service-account*.json
+*-firebase-adminsdk-*.json
+.vscode/
+.idea/
+.DS_Store
+dashboard/dist/
+dashboard/.wrangler/
+audit-output/
+
+# Working notes kept on the maintainer's machine only: implementation plans (local paths,
+# project IDs) and test records from a real phone. Never commit these; see AGENTS.md.
+docs/superpowers/plans/
+docs/superpowers/gates/
+
+# Your own private list of words for scripts/check-public.sh. Never commit it.
+.public-check.local

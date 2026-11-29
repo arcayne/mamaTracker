@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+app/build/
+local.properties
+*.iml
+
+# Secrets and machine-local files. Never commit these.
+# The patterns are wide on purpose: a second download is named "google-services (1).json".
+app/google-services*.json
+tools/*.json
+tools/fcm-token.txt

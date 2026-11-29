@@ -1,0 +1,80 @@
+export type Mode = "normal" | "live";
+export type AlertKind = "sos" | "silent" | "stale_location" | "location_off" | "permission_lost";
+export type ModeAction = "start" | "extend" | "stop";
+
+/** The columns of `devices` a signed-in admin may read (spec 6.3). */
+export interface Device {
+  id: string;
+  name: string;
+  app_version: string;
+  mode: Mode;
+  live_until: string | null;
+  live_started_at: string | null;
+  reported_mode: Mode;
+  location_expected_since: string | null;
+  last_ingest_at: string | null;
+  last_location_time: string | null;
+  last_battery_pct: number | null;
+  last_charging: boolean | null;
+  location_enabled: boolean;
+  permission: "always" | "while_in_use" | "denied";
+  precise: boolean;
+  battery_exempt: boolean;
+}
+
+export interface Fix {
+  id: string;
+  location_time: string;
+  lat: number;
+  lon: number;
+  accuracy_m: number | null;
+  fresh: boolean;
+  battery_pct: number | null;
+  mode: Mode;
+}
+
+export interface Alert {
+  id: string;
+  kind: AlertKind;
+  opened_at: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  lat: number | null;
+  lon: number | null;
+  /** Time of that position. It can be older than the alert (spec 6.1). */
+  position_time: string | null;
+  battery_pct: number | null;
+}
+
+/** Everything the Home view shows, read in one go. */
+export interface HomeData {
+  device: Device | null;
+  fix: Fix | null;
+  openAlerts: Alert[];
+  /** A Telegram message has been waiting for over 10 minutes (spec 6.5). */
+  telegramBroken: boolean;
+  /** `watchdog_status.last_ok_at`. */
+  watchdogLastOk: string | null;
+}
+
+export interface SetModeResult {
+  mode: Mode;
+  live_until: string | null;
+  push: "sent" | "failed";
+}
+
+/** Every call the dashboard makes. Components get one as a prop; tests pass a fake. */
+export interface Api {
+  signIn(email: string, password: string): Promise<void>;
+  signOut(): Promise<void>;
+  /** Whether this browser holds a session. */
+  hasSession(): Promise<boolean>;
+  /** Calls `cb` on every sign-in and sign-out. Returns the function that stops it. */
+  onSessionChange(cb: (signedIn: boolean) => void): () => void;
+  isAdmin(): Promise<boolean>;
+  home(nowMs: number): Promise<HomeData>;
+  fixesForDay(deviceId: string, day: string): Promise<Fix[]>;
+  alerts(deviceId: string): Promise<Alert[]>;
+  setMode(deviceId: string, action: ModeAction): Promise<SetModeResult>;
+  acknowledgeSos(alertId: string): Promise<boolean>;
+}

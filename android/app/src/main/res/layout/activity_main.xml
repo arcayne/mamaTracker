@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFFFFF"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:minHeight="160dp"
+        android:textColor="#202020"
+        android:textSize="30sp" />
+
+    <dev.mamatracker.app.ui.HoldButton
+        android:id="@+id/sos"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_margin="16dp"
+        android:layout_weight="1"
+        android:contentDescription="@string/sos_button" />
+
+    <Button
+        android:id="@+id/call1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:minHeight="96dp"
+        android:textAllCaps="false"
+        android:textSize="26sp" />
+
+    <Button
+        android:id="@+id/call2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:minHeight="96dp"
+        android:textAllCaps="false"
+        android:textSize="26sp" />
+</LinearLayout>

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuses a commit message that holds personal data, a live address or a key.
+"$(git rev-parse --show-toplevel)/scripts/check-public.sh" message "$1"

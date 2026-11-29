@@ -1,0 +1,127 @@
+import { DISPLAY_LOCALE, DISPLAY_TIME_ZONE } from "./constants.ts";
+
+export type AlertKind =
+  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost";
+
+export interface Position {
+  lat: number;
+  lon: number;
+  accuracy_m: number | null;
+  time: string | null;
+}
+
+/** The JSON object returned by the SQL function `notification_context`. */
+export interface NotificationContext {
+  phase: "opened" | "resolved";
+  kind: AlertKind;
+  device_name: string;
+  opened_at: string;
+  resolved_at: string | null;
+  alert_position: Position | null;
+  newest_position: Position | null;
+  alert_battery_pct: number | null;
+  device_battery_pct: number | null;
+  last_contact_at: string | null;
+}
+
+/** "5 min", "2 h 10 min", "1 d 3 h". Negative or tiny values read "less than a minute". */
+export function formatAge(ms: number): string {
+  const totalMin = Math.floor(ms / 60_000);
+  if (totalMin < 1) return "less than a minute";
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return hours > 0 ? `${days} d ${hours} h` : `${days} d`;
+  if (hours > 0) return mins > 0 ? `${hours} h ${mins} min` : `${hours} h`;
+  return `${mins} min`;
+}
+
+const clockFormat = new Intl.DateTimeFormat(DISPLAY_LOCALE, {
+  timeZone: DISPLAY_TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  day: "numeric",
+  month: "short",
+});
+
+/** "14:32 on 9 Nov", in the display time zone. */
+export function formatClock(iso: string): string {
+  const parts = clockFormat.formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("hour")}:${get("minute")} on ${get("day")} ${get("month")}`;
+}
+
+const OPENED: Record<AlertKind, { title: string; body: (c: NotificationContext) => string }> = {
+  sos: {
+    title: "🆘 SOS",
+    body: (c) => `The help button was pressed at ${formatClock(c.opened_at)}.`,
+  },
+  silent: {
+    title: "⚠️ phone silent",
+    body: (c) =>
+      "The phone has stopped checking in." +
+      (c.last_contact_at ? `\nLast contact: ${formatClock(c.last_contact_at)}` : ""),
+  },
+  stale_location: {
+    title: "⚠️ location not updating",
+    body: (c) =>
+      `The phone is in contact but has sent no new location. Noticed at ${formatClock(c.opened_at)}.`,
+  },
+  location_off: {
+    title: "⚠️ location switched off",
+    body: (c) => `Location was found switched off on the phone at ${formatClock(c.opened_at)}.`,
+  },
+  permission_lost: {
+    title: "⚠️ location permission lost",
+    body: (c) =>
+      `The app no longer has full location permission. Noticed at ${formatClock(c.opened_at)}.`,
+  },
+};
+
+const RESOLVED_TITLE: Record<Exclude<AlertKind, "sos">, string> = {
+  silent: "✅ phone back in contact",
+  stale_location: "✅ location updating again",
+  location_off: "✅ location switched back on",
+  permission_lost: "✅ location permission restored",
+};
+
+function positionLines(p: Position | null, now: Date): string[] {
+  if (!p) return ["Last position: unknown"];
+  const link = `https://www.google.com/maps?q=${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+  const age = p.time ? `${formatAge(now.getTime() - Date.parse(p.time))} ago` : "age unknown";
+  const accuracy = p.accuracy_m == null ? "" : ` (±${Math.round(p.accuracy_m)} m)`;
+  return [`Last position: ${link}`, `Position from: ${age}${accuracy}`];
+}
+
+function batteryLine(pct: number | null): string {
+  return pct == null ? "Battery: unknown" : `Battery: ${pct}%`;
+}
+
+export function formatMessage(c: NotificationContext, now: Date): string {
+  const lines: string[] = [];
+  if (c.phase === "opened") {
+    const spec = OPENED[c.kind];
+    lines.push(`${spec.title}: ${c.device_name}`, spec.body(c));
+    lines.push(...positionLines(c.alert_position ?? c.newest_position, now));
+    lines.push(batteryLine(c.alert_battery_pct ?? c.device_battery_pct));
+    // A message that goes out late (an earlier send failed) must not read as current news.
+    if (c.resolved_at) {
+      lines.push(
+        c.kind === "sos"
+          ? "Note: an admin has already acknowledged this alert."
+          : `Note: this has since cleared (at ${formatClock(c.resolved_at)}).`,
+      );
+    }
+  } else {
+    const title = c.kind === "sos" ? "✅ SOS closed" : RESOLVED_TITLE[c.kind];
+    lines.push(`${title}: ${c.device_name}`);
+    lines.push(
+      `Resolved at ${c.resolved_at ? formatClock(c.resolved_at) : "an unknown time"}. ` +
+        `The problem began at ${formatClock(c.opened_at)}.`,
+    );
+    lines.push(...positionLines(c.newest_position ?? c.alert_position, now));
+    lines.push(batteryLine(c.device_battery_pct ?? c.alert_battery_pct));
+  }
+  return lines.join("\n");
+}

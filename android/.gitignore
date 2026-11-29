@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+app/build/
+local.properties
+*.iml
+
+# Secrets and machine-local files. Never commit these.
+app/google-services*.json
+keystore.properties
+*.jks
+*.keystore

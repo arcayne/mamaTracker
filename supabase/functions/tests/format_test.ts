@@ -1,0 +1,121 @@
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
+import {
+  formatAge, formatClock, formatMessage, type NotificationContext,
+} from "../_shared/format.ts";
+
+const NOW = new Date("2026-11-09T12:00:00Z"); // 13:00 in Europe/Madrid
+const MIN = 60_000;
+
+function ctx(overrides: Partial<NotificationContext> = {}): NotificationContext {
+  return {
+    phase: "opened",
+    kind: "sos",
+    device_name: "Mum's phone",
+    opened_at: "2026-11-09T11:40:00+00:00",
+    resolved_at: null,
+    alert_position: {
+      lat: 41.3851, lon: 2.1734, accuracy_m: 12, time: "2026-11-09T11:35:00+00:00",
+    },
+    newest_position: {
+      lat: 41.4, lon: 2.2, accuracy_m: 30, time: "2026-11-09T11:58:00+00:00",
+    },
+    alert_battery_pct: 64,
+    device_battery_pct: 60,
+    last_contact_at: "2026-11-09T11:59:00+00:00",
+    ...overrides,
+  };
+}
+
+Deno.test("formatAge", () => {
+  assertEquals(formatAge(0), "less than a minute");
+  assertEquals(formatAge(59_999), "less than a minute");
+  assertEquals(formatAge(5 * MIN), "5 min");
+  assertEquals(formatAge(60 * MIN), "1 h");
+  assertEquals(formatAge(130 * MIN), "2 h 10 min");
+  assertEquals(formatAge(24 * 60 * MIN), "1 d");
+  assertEquals(formatAge(27 * 60 * MIN + 5 * MIN), "1 d 3 h");
+  assertEquals(formatAge(-5 * MIN), "less than a minute");
+});
+
+Deno.test("formatClock shows Madrid time and the date", () => {
+  assertEquals(formatClock("2026-11-09T12:00:00Z"), "13:00 on 9 Nov");
+  assertEquals(formatClock("2026-07-01T22:30:00Z"), "00:30 on 2 Jul");
+});
+
+Deno.test("an SOS message gives press time, map link, position age and battery", () => {
+  const text = formatMessage(ctx(), NOW);
+  assertStringIncludes(text, "SOS");
+  assertStringIncludes(text, "Mum's phone");
+  assertStringIncludes(text, "12:40 on 9 Nov");
+  assertStringIncludes(text, "https://www.google.com/maps?q=41.38510,2.17340");
+  assertStringIncludes(text, "25 min ago");
+  assertStringIncludes(text, "±12 m");
+  assertStringIncludes(text, "Battery: 64%");
+  assert(!text.includes("acknowledged"));
+});
+
+Deno.test("an SOS message sent after acknowledgement says so", () => {
+  const text = formatMessage(ctx({ resolved_at: "2026-11-09T11:50:00+00:00" }), NOW);
+  assertStringIncludes(text, "already acknowledged");
+  assert(!text.includes("since cleared"));
+});
+
+Deno.test("an opened message falls back to the newest fix, then to unknown", () => {
+  const fallback = formatMessage(ctx({ alert_position: null }), NOW);
+  assertStringIncludes(fallback, "q=41.40000,2.20000");
+  assertStringIncludes(fallback, "2 min ago");
+  const none = formatMessage(ctx({ alert_position: null, newest_position: null }), NOW);
+  assertStringIncludes(none, "Last position: unknown");
+  assert(!none.includes("maps"));
+});
+
+Deno.test("battery falls back to the device value, then to unknown", () => {
+  assertStringIncludes(formatMessage(ctx({ alert_battery_pct: null }), NOW), "Battery: 60%");
+  assertStringIncludes(
+    formatMessage(ctx({ alert_battery_pct: null, device_battery_pct: null }), NOW),
+    "Battery: unknown",
+  );
+});
+
+Deno.test("a silent message gives the time of last contact", () => {
+  const text = formatMessage(ctx({ kind: "silent" }), NOW);
+  assertStringIncludes(text, "phone silent");
+  assertStringIncludes(text, "Last contact: 12:59 on 9 Nov");
+  assert(!text.includes("since cleared"));
+  // Sent late, after the phone came back: the message says the problem is over.
+  const late = formatMessage(
+    ctx({ kind: "silent", resolved_at: "2026-11-09T11:55:00+00:00" }),
+    NOW,
+  );
+  assertStringIncludes(late, "phone silent");
+  assertStringIncludes(late, "Note: this has since cleared (at 12:55 on 9 Nov).");
+  assert(!late.includes("acknowledged"));
+});
+
+Deno.test("each condition has its own opened and resolved wording", () => {
+  const kinds = ["silent", "stale_location", "location_off", "permission_lost"] as const;
+  const titles = new Set<string>();
+  for (const kind of kinds) {
+    for (const phase of ["opened", "resolved"] as const) {
+      const text = formatMessage(
+        ctx({ kind, phase, resolved_at: phase === "resolved" ? "2026-11-09T11:55:00+00:00" : null }),
+        NOW,
+      );
+      titles.add(text.split("\n")[0]);
+      assertStringIncludes(text, "Battery:");
+    }
+  }
+  assertEquals(titles.size, 8);
+});
+
+Deno.test("a resolved message uses the newest fix and both times", () => {
+  const text = formatMessage(
+    ctx({ kind: "silent", phase: "resolved", resolved_at: "2026-11-09T11:55:00+00:00" }),
+    NOW,
+  );
+  assertStringIncludes(text, "back in contact");
+  assertStringIncludes(text, "12:55 on 9 Nov");
+  assertStringIncludes(text, "12:40 on 9 Nov");
+  assertStringIncludes(text, "q=41.40000,2.20000");
+  assertStringIncludes(text, "Battery: 60%");
+});
