@@ -24,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.mamatracker.app.App
 import dev.mamatracker.app.BuildConfig
 import dev.mamatracker.app.LocationService
+import dev.mamatracker.app.core.ClearingRules
 import dev.mamatracker.app.core.CycleResult
 import dev.mamatracker.app.core.DeviceToken
 import dev.mamatracker.app.platform.Contact
@@ -37,6 +38,9 @@ class SetupActivity : ComponentActivity() {
     private lateinit var list: LinearLayout
     private lateinit var finishButton: Button
     private val rows = mutableListOf<Pair<TextView, () -> Boolean>>()
+    /** Rows that do not hold back Finish: curation must never stand in the way of tracking. */
+    private val optional = mutableSetOf<TextView>()
+    private lateinit var curationState: TextView
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         // Denied with no rationale: Android shows no dialog any more, so the button would do nothing.
@@ -139,6 +143,20 @@ class SetupActivity : ComponentActivity() {
         row("10. Test ping received by the server", ::pingOk, pingResult,
             button("Send test ping") { check(pingResult) })
 
+        curationState = note("")
+        optionalRow("11. Curation: notification access for this app", { graph.phone.accessGranted() },
+            note("Optional; it does not block Finish. With it the app counts the notifications of each app and, once " +
+                "clearing is switched on from the web page, clears those of silent apps and of apps nobody has marked. " +
+                "What a notification says never leaves the phone."),
+            button("Notification access settings") { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            curationState)
+
+        optionalRow("12. Curation: Do Not Disturb is on", { graph.phone.dndNow() == true },
+            note("Optional; it does not block Finish. Set it by hand, with its exceptions. Once this app has seen it on, " +
+                "it switches it back on whenever it is switched off, and tells the admins if it cannot. " +
+                "To leave it off for a while, take the notification access away first."),
+            button("Do Not Disturb settings") { openSettings(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) })
+
         finishButton = button("Finish setup") {
             graph.prefs.setupDone = true
             LocationService.send(this, LocationService.ACTION_START)
@@ -198,7 +216,12 @@ class SetupActivity : ComponentActivity() {
 
     private fun refresh() {
         for ((label, ok) in rows) label.text = (if (ok()) "[OK] " else "[  ] ") + label.tag
-        if (::finishButton.isInitialized) finishButton.isEnabled = rows.all { it.second() }
+        if (::finishButton.isInitialized) {
+            finishButton.isEnabled = canFinish(rows.map { (label, ok) -> (label in optional) to ok() })
+        }
+        if (::curationState.isInitialized) {
+            curationState.text = curationText(graph.phone.listenerConnected(), graph.curation.rules)
+        }
     }
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
@@ -212,6 +235,11 @@ class SetupActivity : ComponentActivity() {
         list.addView(label)
         parts.forEach { list.addView(it) }
         rows += label to ok
+    }
+
+    private fun optionalRow(title: String, ok: () -> Boolean, vararg parts: View) {
+        row(title, ok, *parts)
+        optional += rows.last().first
     }
 
     private fun title(text: String) = list.addView(TextView(this).apply { this.text = text; textSize = 20f })
@@ -230,9 +258,18 @@ class SetupActivity : ComponentActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    private companion object {
+    companion object {
+        /** Finish needs every row done except the optional ones. Each pair: optional, done. */
+        fun canFinish(rows: List<Pair<Boolean, Boolean>>): Boolean = rows.all { (optional, done) -> optional || done }
+
+        /** What the admin can check on the visit: is the listener running, and what did the server last say. */
+        fun curationText(connected: Boolean, rules: ClearingRules): String =
+            "Listener ${if (connected) "running" else "not running"}. " +
+                "Clearing ${if (rules.clearing) "on" else "off"}. " +
+                "Marks received: ${rules.marks.size}."
+
         /** Written for her phone: OnePlus 9 Pro, OxygenOS 14, menus in Spanish. See docs/device-notes.md. */
-        const val ONEPLUS_STEPS =
+        private const val ONEPLUS_STEPS =
             "a) Settings > Battery > More settings: switch OFF \"Sleep standby optimisation\" " +
                 "(in Spanish: Ajustes > Batería > Más ajustes > \"Optimización en reposo\"). " +
                 "Without this the phone drops its internet from about midnight to 6:00.\n" +
