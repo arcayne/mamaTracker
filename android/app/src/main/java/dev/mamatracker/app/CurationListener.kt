@@ -3,9 +3,11 @@ package dev.mamatracker.app
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import dev.mamatracker.app.core.DndRules
 import dev.mamatracker.app.core.NotificationRules
 import dev.mamatracker.app.core.PostedNotification
 import dev.mamatracker.app.platform.ListenerLink
@@ -13,7 +15,7 @@ import dev.mamatracker.app.platform.ListenerLink
 /**
  * Sees every notification on the phone (docs/curation/contract.md): counts them per app, and
  * clears those of strays and silent apps once the admins have switched clearing on. It also
- * notices Do Not Disturb being switched off and asks for it back.
+ * notices Do Not Disturb being switched off and, if the admins have asked for that, asks for it back.
  *
  * It runs in the same process as tracking, so no callback may throw: each one is wrapped. A
  * notification's title and text are never read, logged, stored or sent.
@@ -57,12 +59,20 @@ class CurationListener : NotificationListenerService() {
         when (filter) {
             INTERRUPTION_FILTER_UNKNOWN -> Unit
             INTERRUPTION_FILTER_ALL -> {
-                if (graph.curation.dndSeenOn) requestInterruptionFilter(INTERRUPTION_FILTER_PRIORITY)
-                // The check-in reads the state again, and tells the admins if it is still off.
-                LocationService.send(this, LocationService.ACTION_CHECK_IN)
+                if (graph.curation.keepDndOn) restoreDnd()
+                // The check-in reads the state again, and tells the admins if it is still off. Not
+                // before setup is finished: this must never be what starts the tracking service.
+                if (graph.prefs.setupDone) LocationService.send(this, LocationService.ACTION_CHECK_IN)
             }
-            else -> graph.curation.noteDndOn()
+            else -> Unit
         }
+    }
+
+    /** Asks for Do Not Disturb back. False where Android would not give back the one set by hand. */
+    private fun restoreDnd(): Boolean {
+        if (!DndRules.canRestore(Build.VERSION.SDK_INT)) return false
+        requestInterruptionFilter(INTERRUPTION_FILTER_PRIORITY)
+        return true
     }
 
     /** Clears what is showing and should not be: after connecting, and when the switch or a mark changes. */
@@ -101,8 +111,9 @@ class CurationListener : NotificationListenerService() {
             override fun connected() = live != null
             override fun restoreDnd(): Boolean {
                 val listener = live ?: return false
-                guarded { listener.requestInterruptionFilter(INTERRUPTION_FILTER_PRIORITY) }
-                return true
+                var asked = false
+                guarded { asked = listener.restoreDnd() }
+                return asked
             }
 
             override fun sweep() {

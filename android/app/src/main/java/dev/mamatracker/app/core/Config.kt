@@ -41,6 +41,8 @@ object Config {
     // Curation (docs/curation/contract.md).
     /** The installed apps are looked at no more often than this, unless an app has just been installed. */
     const val APPS_CHECK_MS = 15 * MINUTE_MS
+    /** A list of apps whose request never came back goes again with the next check-in, this many times. */
+    const val APPS_QUICK_RETRIES = 3
     /** An unchanged list of apps is sent again after this: the contract asks for one a day. */
     const val APPS_RESEND_MS = 20 * HOUR_MS
     /** The server ignores a longer list (`MAX_APPS` in `_shared/constants.ts`). */

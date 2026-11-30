@@ -5,9 +5,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.mamatracker.app.App
 import dev.mamatracker.app.CurationListener
 import dev.mamatracker.app.GraphTestApp
 import dev.mamatracker.app.core.ClearingRules
@@ -54,6 +56,52 @@ class SetupActivityTest {
         val shown = screen()
         assertTrue(shown.any { it == "[OK] 11. Curation: notification access for this app" })
         assertTrue(shown.any { it == "[OK] 12. Curation: Do Not Disturb is on" })
+    }
+
+    private fun boxes(view: View): List<CheckBox> = when (view) {
+        is CheckBox -> listOf(view)
+        is ViewGroup -> (0 until view.childCount).flatMap { boxes(view.getChildAt(it)) }
+        else -> emptyList()
+    }
+
+    private fun keepBox(): CheckBox {
+        val activity = Robolectric.buildActivity(SetupActivity::class.java).setup().get()
+        return boxes(activity.findViewById(android.R.id.content)).single { it.text.startsWith("Keep it on") }
+    }
+
+    @Test
+    fun tickingTheBoxOnRow12IsWhatMakesTheAppKeepDoNotDisturbOn() {
+        context.getSystemService(NotificationManager::class.java).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        val curation = App.graph(context).curation
+        val box = keepBox()
+        assertFalse(box.isChecked)
+        assertFalse(curation.keepDndOn)
+        box.performClick()
+        assertTrue(curation.keepDndOn)
+        assertTrue(keepBox().isChecked)
+        box.performClick()
+        assertFalse(curation.keepDndOn)
+    }
+
+    @Test
+    fun theBoxCannotBeTickedWhileDoNotDisturbIsOff() {
+        context.getSystemService(NotificationManager::class.java).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        assertFalse(keepBox().isEnabled)
+    }
+
+    @Test
+    fun aTickedBoxCanAlwaysBeUnticked() {
+        context.getSystemService(NotificationManager::class.java).setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        App.graph(context).curation.keepDndOn = true
+        assertTrue(keepBox().isEnabled)
+    }
+
+    @Test
+    fun fromAndroid15OnThereIsNoBoxAndTheRowSaysWhy() {
+        assertTrue("Keep it on" in SetupActivity.dndTexts(canRestore = true).joinToString())
+        val later = SetupActivity.dndTexts(canRestore = false).joinToString()
+        assertFalse("Keep it on" in later)
+        assertTrue("Android 15" in later)
     }
 
     @Test

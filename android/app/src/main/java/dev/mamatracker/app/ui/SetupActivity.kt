@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -25,6 +26,7 @@ import dev.mamatracker.app.App
 import dev.mamatracker.app.BuildConfig
 import dev.mamatracker.app.LocationService
 import dev.mamatracker.app.core.ClearingRules
+import dev.mamatracker.app.core.DndRules
 import dev.mamatracker.app.core.CycleResult
 import dev.mamatracker.app.core.DeviceToken
 import dev.mamatracker.app.platform.Contact
@@ -41,6 +43,7 @@ class SetupActivity : ComponentActivity() {
     /** Rows that do not hold back Finish: curation must never stand in the way of tracking. */
     private val optional = mutableSetOf<TextView>()
     private lateinit var curationState: TextView
+    private lateinit var keepDndBox: CheckBox
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         // Denied with no rationale: Android shows no dialog any more, so the button would do nothing.
@@ -151,11 +154,23 @@ class SetupActivity : ComponentActivity() {
             button("Notification access settings") { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
             curationState)
 
-        optionalRow("12. Curation: Do Not Disturb is on", { graph.phone.dndNow() == true },
-            note("Optional; it does not block Finish. Set it by hand, with its exceptions. Once this app has seen it on, " +
-                "it switches it back on whenever it is switched off, and tells the admins if it cannot. " +
-                "To leave it off for a while, take the notification access away first."),
-            button("Do Not Disturb settings") { openSettings(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) })
+        val canRestore = DndRules.canRestore(Build.VERSION.SDK_INT)
+        val dndTexts = dndTexts(canRestore)
+        val dndParts = mutableListOf<View>(note(dndTexts[0]))
+        if (canRestore) {
+            keepDndBox = CheckBox(this).apply {
+                text = dndTexts[1]
+                isChecked = graph.curation.keepDndOn
+                setOnCheckedChangeListener { _, on ->
+                    graph.curation.keepDndOn = on
+                    refresh()
+                }
+            }
+            dndParts += keepDndBox
+        }
+        dndParts += note(dndTexts.last())
+        dndParts += button("Do Not Disturb settings") { openSettings(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) }
+        optionalRow("12. Curation: Do Not Disturb is on", { graph.phone.dndNow() == true }, *dndParts.toTypedArray())
 
         finishButton = button("Finish setup") {
             graph.prefs.setupDone = true
@@ -222,6 +237,8 @@ class SetupActivity : ComponentActivity() {
         if (::curationState.isInitialized) {
             curationState.text = curationText(graph.phone.listenerConnected(), graph.curation.rules)
         }
+        // Ticked only with Do Not Disturb set and on, so the tick is never what first switches it on.
+        if (::keepDndBox.isInitialized) keepDndBox.isEnabled = keepDndBox.isChecked || graph.phone.dndNow() == true
     }
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
@@ -261,6 +278,21 @@ class SetupActivity : ComponentActivity() {
     companion object {
         /** Finish needs every row done except the optional ones. Each pair: optional, done. */
         fun canFinish(rows: List<Pair<Boolean, Boolean>>): Boolean = rows.all { (optional, done) -> optional || done }
+
+        /**
+         * Row 12's texts: the note, then the box (only where the app can switch Do Not Disturb back
+         * on, [DndRules.canRestore]), then what the admin needs to know about it.
+         */
+        fun dndTexts(canRestore: Boolean): List<String> =
+            listOf("Optional; it does not block Finish. Set it by hand, with its exceptions. This app tells the admins when it finds it off.") +
+                if (canRestore) {
+                    listOf(
+                        "Keep it on: switch it back on whenever it is off",
+                        "Tick the box once Do Not Disturb is set the way it should stay. To leave it off for a while, untick the box first.",
+                    )
+                } else {
+                    listOf("On Android 15 and later an app cannot switch it back on, so this app only tells the admins.")
+                }
 
         /** What the admin can check on the visit: is the listener running, and what did the server last say. */
         fun curationText(connected: Boolean, rules: ClearingRules): String =

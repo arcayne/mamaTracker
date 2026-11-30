@@ -62,6 +62,26 @@ class CurationReporterTest {
     }
 
     @Test
+    fun aListThatGotNoReplyAtAllGoesAgainWithTheNextCheckIn() = runTest {
+        assertEquals(3, reporter.block().apps!!.size) // the request failed: nothing came back
+        clocks.advance(Config.MINUTE_MS)
+        assertEquals(3, checkIn().apps!!.size)
+        clocks.advance(Config.MINUTE_MS)
+        assertNull(checkIn().apps)
+    }
+
+    @Test
+    fun afterAFewListsWithoutAReplyThePhoneGoesBackToTheSlowLook() = runTest {
+        repeat(1 + Config.APPS_QUICK_RETRIES) {
+            assertEquals(3, reporter.block().apps!!.size)
+            clocks.advance(Config.MINUTE_MS)
+        }
+        assertNull(reporter.block().apps)
+        clocks.advance(Config.APPS_CHECK_MS)
+        assertEquals(3, reporter.block().apps!!.size)
+    }
+
+    @Test
     fun theListIsLookedAtOnlyEveryQuarterOfAnHourHoweverOftenThePhoneChecksIn() = runTest {
         checkIn(answer = null)
         repeat(14) {
@@ -149,34 +169,48 @@ class CurationReporterTest {
     // Do Not Disturb
 
     @Test
-    fun doNotDisturbOnIsReportedAndRemembered() = runTest {
-        assertFalse(reporter.dndSeenOn)
+    fun doNotDisturbOnIsReported() = runTest {
         assertEquals(true, reporter.block().dndOn)
-        assertTrue(reporter().dndSeenOn)
     }
 
     @Test
-    fun aPhoneThatNeverHadDoNotDisturbOnIsNotSwitchedToIt() = runTest {
+    fun doNotDisturbSeenOnIsNotSwitchedBackUntilAnAdminAsksForIt() = runTest {
+        reporter.block() // on: a schedule, or one tap by accident
         env.dnd = false
         env.restoreGives = true
         assertEquals(false, reporter.block().dndOn)
-        assertEquals(listOf(false), env.restoreAsked)
+        assertEquals(listOf(false, false), env.restoreAsked)
     }
 
     @Test
-    fun onceSeenOnItIsSwitchedBackAndReportedOnWhenThatWorks() = runTest {
-        reporter.block()
+    fun onceAnAdminAsksItIsSwitchedBackAndReportedOnWhenThatWorks() = runTest {
+        reporter.keepDndOn = true
         env.dnd = false
         env.restoreGives = true
         assertEquals(true, reporter.block().dndOn)
-        assertEquals(listOf(false, true), env.restoreAsked)
+        assertEquals(listOf(true), env.restoreAsked)
+    }
+
+    @Test
+    fun theAdminsChoiceSurvivesARestartAndCanBeTakenBack() = runTest {
+        assertFalse(reporter.keepDndOn)
+        reporter.keepDndOn = true
+        assertTrue(reporter().keepDndOn)
+        reporter.keepDndOn = false
+        assertFalse(reporter().keepDndOn)
     }
 
     @Test
     fun offIsReportedWhenSwitchingItBackFails() = runTest {
-        reporter.noteDndOn()
+        reporter.keepDndOn = true
         env.dnd = false
         assertEquals(false, reporter.block().dndOn)
+    }
+
+    @Test
+    fun fromAndroid15OnTheAppDoesNotAskForDoNotDisturbBack() {
+        assertTrue(DndRules.canRestore(sdk = 34))
+        assertFalse(DndRules.canRestore(sdk = 35))
     }
 
     @Test

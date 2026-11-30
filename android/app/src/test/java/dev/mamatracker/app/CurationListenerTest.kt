@@ -1,5 +1,6 @@
 package dev.mamatracker.app
 
+import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.content.ComponentName
@@ -7,6 +8,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,12 +22,14 @@ import kotlinx.coroutines.SupervisorJob
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** An application that holds the real graph without starting the app's background work. */
 class GraphTestApp : Application(), GraphHost {
@@ -40,6 +44,7 @@ class CurationListenerTest {
     private val listener = Robolectric.setupService(CurationListener::class.java)
     private val shadow = shadowOf(listener)
     private val link = CurationListener.link(context)
+    private val sdk = Build.VERSION.SDK_INT
 
     private val game = "com.example.game" // installed by someone, no mark: a stray
     private val chat = "com.example.chat" // marked "may notify"
@@ -59,7 +64,10 @@ class CurationListenerTest {
 
     /** The bound listener is held in a static: each test lets go of its own. */
     @After
-    fun unbind() = listener.onDestroy()
+    fun unbind() {
+        listener.onDestroy()
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+    }
 
     private fun answer(clearing: Boolean) =
         graph.curation.onAnswer(CurationDto(), CurationAnswerDto(clearing, mapOf(chat to MARK_MAY_NOTIFY, shop to MARK_SILENT)))
@@ -160,16 +168,40 @@ class CurationListenerTest {
     }
 
     @Test
-    fun doNotDisturbSwitchedOffIsAskedBackOnceItHasBeenSeenOn() {
+    fun doNotDisturbSwitchedOffIsAskedBackOnlyOnceAnAdminHasAskedForIt() {
         listener.onListenerConnected()
+        // Seen on: a schedule, or one tap by accident. That alone decides nothing.
+        listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_PRIORITY)
         listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_ALL)
-        assertFalse(graph.curation.dndSeenOn)
         assertFalse(listener.currentInterruptionFilter == NotificationListenerService.INTERRUPTION_FILTER_PRIORITY)
 
-        listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_PRIORITY)
-        assertTrue(graph.curation.dndSeenOn)
+        graph.curation.keepDndOn = true
         listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_ALL)
         assertEquals(NotificationListenerService.INTERRUPTION_FILTER_PRIORITY, listener.currentInterruptionFilter)
+    }
+
+    @Test
+    fun fromAndroid15OnDoNotDisturbIsNotAskedBack() {
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 35)
+        graph.curation.keepDndOn = true
+        listener.onListenerConnected()
+        listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_ALL)
+        assertFalse(listener.currentInterruptionFilter == NotificationListenerService.INTERRUPTION_FILTER_PRIORITY)
+        assertFalse(link.restoreDnd())
+        assertFalse(listener.currentInterruptionFilter == NotificationListenerService.INTERRUPTION_FILTER_PRIORITY)
+    }
+
+    @Test
+    fun doNotDisturbFoundOffStartsACheckInOnlyOnceSetupIsFinished() {
+        val app = shadowOf(context as Application)
+        app.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        listener.onListenerConnected()
+        listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_ALL)
+        assertNull(app.peekNextStartedService())
+
+        graph.prefs.setupDone = true
+        listener.onInterruptionFilterChanged(NotificationListenerService.INTERRUPTION_FILTER_ALL)
+        assertEquals(LocationService.ACTION_CHECK_IN, app.nextStartedService.action)
     }
 
     @Test

@@ -30,7 +30,8 @@ interface CurationEnv {
 
     /**
      * Whether Do Not Disturb is on, or null when the phone cannot say. With [restore], and when it
-     * is off, the phone first tries to switch it back on and answers what it finds afterwards.
+     * is off, the phone first tries to switch it back on, where Android lets it ([DndRules]), and
+     * answers what it finds afterwards.
      */
     suspend fun dndOn(restore: Boolean): Boolean?
 
@@ -45,6 +46,18 @@ interface CurationEnv {
 
     /** The switch or a mark has changed: what is showing is judged again. */
     fun rulesChanged()
+}
+
+/** What the phone may do about Do Not Disturb. */
+object DndRules {
+    /**
+     * Whether Seguiment asks for Do Not Disturb back. From Android 15 (API 35) on, an app built
+     * for it cannot switch the phone's own Do Not Disturb on: Android switches on a rule of the
+     * app's own instead, a copy of the exceptions as they were that day, which does not follow
+     * later changes made by hand. So there the phone is left alone, the state is reported as
+     * it is, and the server tells the admins (docs/curation/contract.md, section 5).
+     */
+    fun canRestore(sdk: Int): Boolean = sdk < 35
 }
 
 /**
@@ -69,17 +82,18 @@ class CurationReporter(
     @Volatile
     private var lookNow = true
     private var lastLookElapsedMs = 0L
+    /** Lists handed to the uploader since a request that carried one last came back from the server. */
+    private var listsWithoutReply = 0
     private var unboundSinceElapsedMs: Long? = null
 
     /**
-     * Do Not Disturb has been on at least once since Seguiment was installed. Until then it is a
-     * phone not yet set up, and Seguiment does not switch Do Not Disturb on by itself.
+     * The admins' choice, made on the setup checklist (row 12): switch Do Not Disturb back on
+     * whenever it is found off. Off until an admin ticks it. Seeing Do Not Disturb on decides
+     * nothing: a schedule or one tap by accident would otherwise leave the phone silent for good.
      */
-    val dndSeenOn: Boolean get() = store.get(DND_SEEN_ON) != null
-
-    fun noteDndOn() {
-        if (!dndSeenOn) store.put(DND_SEEN_ON, "1")
-    }
+    var keepDndOn: Boolean
+        get() = store.get(KEEP_DND_ON) != null
+        set(value) = store.put(KEEP_DND_ON, if (value) "1" else null)
 
     /** An app has just been installed: the next block looks at the list at once. */
     fun appInstalled() {
@@ -88,8 +102,7 @@ class CurationReporter(
 
     override suspend fun block(): CurationDto {
         val now = clocks.wallMs()
-        val dnd = env.dndOn(restore = dndSeenOn)
-        if (dnd == true) noteDndOn()
+        val dnd = env.dndOn(restore = keepDndOn)
         return CurationDto(
             apps = snapshotIfDue(now),
             notificationCounts = counts.rows(now),
@@ -99,6 +112,8 @@ class CurationReporter(
     }
 
     override fun onAnswer(sent: CurationDto, answer: CurationAnswerDto?) {
+        // The request came back, with or without a curation answer: no quick retry of the list.
+        if (sent.apps != null) listsWithoutReply = 0
         // No answer: the block was skipped or could not be stored. The switch and the marks stay
         // (contract, "What the phone gets back", rule 4), and a list of apps goes again later.
         if (answer == null) return
@@ -118,10 +133,16 @@ class CurationReporter(
      * The full list, or null when the server has it already. The list is looked at every
      * [Config.APPS_CHECK_MS] at most, since live mode checks in every minute; a list the server
      * did not answer is therefore tried again at the next look, not with every request.
+     *
+     * A list whose request never came back (no network, a timeout, a refusal) is different: a new
+     * app would wait for the next look and the check-in after it, an hour in normal mode. Such a
+     * list goes again with the next check-in, [Config.APPS_QUICK_RETRIES] times at most, so that a
+     * list that can never go does not cost every check-in its two seconds.
      */
     private fun snapshotIfDue(nowWallMs: Long): List<AppDto>? {
         val elapsed = clocks.elapsedMs()
-        if (!lookNow && elapsed - lastLookElapsedMs < Config.APPS_CHECK_MS) return null
+        val retry = listsWithoutReply in 1..Config.APPS_QUICK_RETRIES
+        if (!lookNow && !retry && elapsed - lastLookElapsedMs < Config.APPS_CHECK_MS) return null
         lookNow = false // before the list is read, so an app installed meanwhile asks for another look
         lastLookElapsedMs = elapsed
         val apps = env.installed().sortedBy { it.pkg }.map { Triple(it.pkg, it.system, it.installedAtMs?.let(IsoTime::format)) }
@@ -134,6 +155,7 @@ class CurationReporter(
         // package for an app without one, so they are read only while the time lasts: a block
         // that comes too late is dropped whole, list and all.
         val labelsUntil = clocks.elapsedMs() + Config.LABELS_BUDGET_MS
+        listsWithoutReply++
         return apps.map { (pkg, system, installedAt) ->
             AppDto(pkg, if (clocks.elapsedMs() < labelsUntil) env.label(pkg) else null, system, installedAt)
         }
@@ -171,7 +193,7 @@ class CurationReporter(
         const val RULES = "rules"
         const val APPS_FINGERPRINT = "apps_fingerprint"
         const val APPS_SENT_AT = "apps_sent_at"
-        const val DND_SEEN_ON = "dnd_seen_on"
+        const val KEEP_DND_ON = "keep_dnd_on"
 
         /**
          * Changes when an app comes or goes, or when an install time changes (an app removed and

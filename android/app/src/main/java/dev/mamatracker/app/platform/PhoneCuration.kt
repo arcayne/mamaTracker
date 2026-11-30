@@ -27,7 +27,7 @@ class PrefsKeyValueStore(context: Context, name: String) : KeyValueStore {
 interface ListenerLink {
     val component: ComponentName
     fun connected(): Boolean
-    /** Asks for Do Not Disturb back. False when no listener is bound to ask through. */
+    /** Asks for Do Not Disturb back. False when no listener is bound to ask through, or Android does not allow it. */
     fun restoreDnd(): Boolean
     /** Clears what is showing and should not be. */
     fun sweep()
