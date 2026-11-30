@@ -1,6 +1,6 @@
 import { vi } from "vitest";
-import { MIN } from "../lib/time";
-import type { Alert, Api, Device, Fix, HomeData } from "../lib/types";
+import { DAY, HOUR, MIN } from "../lib/time";
+import type { Alert, Api, AppRow, CurationState, Device, Fix, HomeData } from "../lib/types";
 
 /** The moment every component test treats as "now". */
 export const NOW = Date.parse("2026-11-09T12:00:00.000Z");
@@ -36,10 +36,26 @@ export function alert(overrides: Partial<Alert> = {}): Alert {
   };
 }
 
+/** Curation reported with the phone's last check-in (see `device()`), all well, clearing off. */
+export function curation(overrides: Partial<CurationState> = {}): CurationState {
+  return {
+    curation_at: at(-5 * MIN), apps_at: at(-HOUR), dnd_on: true, notification_access: true,
+    clearing: false, ...overrides,
+  };
+}
+
+/** An app that someone installed and nobody has marked: a stray. */
+export function app(overrides: Partial<AppRow> = {}): AppRow {
+  return {
+    package: "com.example.game", label: "Candy Game", system: false, installed_at: at(-DAY),
+    first_seen_at: at(-DAY), mark: null, ...overrides,
+  };
+}
+
 export function home(overrides: Partial<HomeData> = {}): HomeData {
   return {
     device: device(), fix: fix(), openAlerts: [], telegramBroken: false,
-    watchdogLastOk: at(-2 * MIN), ...overrides,
+    watchdogLastOk: at(-2 * MIN), curation: curation(), ...overrides,
   };
 }
 
@@ -56,6 +72,9 @@ export function fakeApi(overrides: Partial<Api> = {}): Api {
     alerts: vi.fn(async () => []),
     setMode: vi.fn(async () => ({ mode: "live" as const, live_until: at(30 * MIN), push: "sent" as const })),
     acknowledgeSos: vi.fn(async () => true),
+    apps: vi.fn(async () => ({ apps: [], counts: {} })),
+    setAppMark: vi.fn(async () => true),
+    setClearing: vi.fn(async () => true),
     ...overrides,
   };
 }

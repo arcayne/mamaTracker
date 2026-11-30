@@ -5,11 +5,12 @@ import type { Api, SetModeResult } from "../lib/types";
 import { useNow } from "../lib/useNow";
 import { usePolling } from "../lib/usePolling";
 import { AlertsLog } from "./AlertsLog";
+import { Apps } from "./Apps";
 import { Banners } from "./Banners";
 import { History } from "./History";
 import { Home } from "./Home";
 
-const TABS = ["Home", "History", "Alerts"] as const;
+const TABS = ["Home", "History", "Apps", "Alerts"] as const;
 type Tab = (typeof TABS)[number];
 
 export function Shell({ api }: { api: Api }) {
@@ -23,6 +24,9 @@ export function Shell({ api }: { api: Api }) {
   // A mode change is shown from the server's own answer, then confirmed by a load.
   const onModeChanged = (result: SetModeResult) =>
     mutate((d) => (d.device === null ? d : { ...d, device: applyModeResult(d.device, result) }));
+  // The clearing switch likewise: shown from the server's answer, then confirmed by a load.
+  const onClearingChanged = (on: boolean) =>
+    mutate((d) => (d.curation === null ? d : { ...d, curation: { ...d.curation, clearing: on } }));
 
   // 10 seconds while live, 30 otherwise. It follows the data that the polling itself brings.
   const wanted = pollIntervalMs(data?.device ?? null, now);
@@ -52,6 +56,10 @@ export function Shell({ api }: { api: Api }) {
         )}
         {tab === "History" &&
           (deviceId === null ? noDevice : <History api={api} deviceId={deviceId} now={now} />)}
+        {tab === "Apps" && (deviceId === null ? noDevice : (
+          <Apps api={api} deviceId={deviceId} curation={data?.curation ?? null} now={now}
+            onClearingChanged={onClearingChanged} />
+        ))}
         {tab === "Alerts" && (deviceId === null ? noDevice : <AlertsLog api={api} deviceId={deviceId} />)}
       </main>
     </div>

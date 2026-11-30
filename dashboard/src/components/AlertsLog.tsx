@@ -4,9 +4,16 @@ import type { Alert, Api } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
 
 function ending(a: Alert): string {
+  // A stray row records an announcement and is stored closed: it has no end worth showing.
+  if (a.kind === "stray") return "Announcement only";
   if (a.resolved_at === null) return "Still open";
   const when = localDateTime(a.resolved_at);
   return a.resolved_by === null ? when : `${when} (acknowledged)`;
+}
+
+/** The kind of alert, with the app's package for a stray row. */
+function naming(a: Alert): string {
+  return a.kind === "stray" && a.subject ? `${alertLabel(a.kind)}: ${a.subject}` : alertLabel(a.kind);
 }
 
 export function AlertsLog({ api, deviceId }: { api: Api; deviceId: string }) {
@@ -31,7 +38,7 @@ export function AlertsLog({ api, deviceId }: { api: Api; deviceId: string }) {
           <tbody>
             {alerts.map((a) => (
               <tr key={a.id}>
-                <td>{alertLabel(a.kind)}</td>
+                <td>{naming(a)}</td>
                 <td>{localDateTime(a.opened_at)}</td>
                 <td>{ending(a)}</td>
               </tr>

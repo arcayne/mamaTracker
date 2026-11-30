@@ -1,5 +1,5 @@
 import { STALE_AFTER_MS } from "../lib/config";
-import { watchdogStopped } from "../lib/state";
+import { appListGap, curationQuiet, watchdogStopped } from "../lib/state";
 import { ageText, localDateTime } from "../lib/time";
 import type { HomeData } from "../lib/types";
 
@@ -43,6 +43,28 @@ export function Banners({ data, error, loadedAt, now, showSos }: Props) {
   }
   if (data !== null && data.telegramBroken) {
     messages.push(["telegram", "Telegram messages are not going out. Check the bot and the group."]);
+  }
+  // Curation is judged like the watchdog: only against fresh data.
+  const c = data !== null && !old && data.device !== null ? data.curation : null;
+  if (data?.device && c !== null) {
+    if (curationQuiet(c, data.device.last_ingest_at, data.openAlerts)) {
+      messages.push([
+        "curation",
+        "The phone has stopped reporting on its apps and notifications. " +
+        `What the Apps tab shows was last reported ${ageText(c.curation_at, now)}.`,
+      ]);
+    }
+    const gap = appListGap(c);
+    if (gap !== null) {
+      messages.push([
+        "apps",
+        gap === "never"
+          ? "The phone reports on its notifications but has never sent its list of apps, " +
+            "so a new app would go unnoticed."
+          : "The phone's list of apps has stopped arriving, so a new app would go unnoticed. " +
+            `The last list came ${ageText(c.apps_at, now)}.`,
+      ]);
+    }
   }
   return (
     <>

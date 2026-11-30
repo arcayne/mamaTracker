@@ -40,3 +40,19 @@ test("a failed load is reported and Reload tries again", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect(await screen.findByText("No alerts yet.")).toBeInTheDocument();
 });
+
+test("a stray row names the app and shows no end time", async () => {
+  const api = fakeApi({
+    alerts: vi.fn(async () => [
+      alert({
+        id: "a1", kind: "stray", subject: "com.example.game", opened_at: at(-HOUR),
+        resolved_at: at(-HOUR),
+      }),
+    ]),
+  });
+  render(<AlertsLog api={api} deviceId="d1" />);
+  const [row] = (await screen.findAllByRole("row")).slice(1);
+  expect(row).toHaveTextContent("New app installed: com.example.game");
+  // Its row is stored closed: an end time would only repeat the opening time.
+  expect(row).toHaveTextContent("Announcement only");
+});

@@ -49,6 +49,7 @@ const [device] = must(
     mode: "live", live_until: at(25 * MIN), live_started_at: at(-5 * MIN), reported_mode: "live",
     last_ingest_at: at(-MIN), last_location_time: at(-MIN), last_battery_pct: 64, last_charging: false,
     location_expected_since: at(-600 * MIN),
+    curation_at: at(-MIN), apps_at: at(-60 * MIN), dnd_on: true, notification_access: true,
   }).select("id"),
 );
 
@@ -68,6 +69,37 @@ must(
     { device_id: device.id, kind: "sos", event_id: crypto.randomUUID(), opened_at: at(-5 * MIN), lat: 41.4003, lon: 2.1741, battery_pct: 64 },
     { device_id: device.id, kind: "stale_location", opened_at: at(-300 * MIN), resolved_at: at(-240 * MIN) },
     { device_id: device.id, kind: "silent", opened_at: at(-1500 * MIN), resolved_at: at(-1400 * MIN) },
+  ]).select("id"),
+);
+
+// Curation: Seguiment, two apps of hers, two strays and one app that came with the phone.
+const appRow = (pkg, label, extra = {}) => ({
+  device_id: device.id, package: pkg, label, system: false,
+  first_seen_at: at(-3000 * MIN), last_seen_at: at(-60 * MIN), ...extra,
+});
+must(
+  await db.from("apps").insert([
+    appRow("dev.mamatracker.app", "Seguiment"),
+    appRow("com.whatsapp", "WhatsApp", { mark: "may_notify" }),
+    appRow("com.example.cards", "Cards", { mark: "silent" }),
+    appRow("com.example.game", "Candy Game"),
+    appRow("com.example.quiz", "Quiz"),
+    appRow("com.vendor.store", "Store", { system: true }),
+  ]).select("package"),
+);
+const day = (daysAgo) => new Date(now - daysAgo * 1440 * MIN).toISOString().slice(0, 10);
+must(
+  await db.from("notification_counts").insert([
+    { device_id: device.id, package: "com.example.quiz", day: day(0), count: 23 },
+    { device_id: device.id, package: "com.example.quiz", day: day(1), count: 31 },
+    { device_id: device.id, package: "com.example.game", day: day(0), count: 4 },
+    { device_id: device.id, package: "com.whatsapp", day: day(0), count: 12 },
+    { device_id: device.id, package: "com.vendor.store", day: day(2), count: 6 },
+  ]).select("day"),
+);
+must(
+  await db.from("alerts").insert([
+    { device_id: device.id, kind: "stray", subject: "com.example.quiz", opened_at: at(-120 * MIN), resolved_at: at(-120 * MIN) },
   ]).select("id"),
 );
 

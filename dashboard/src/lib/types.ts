@@ -46,6 +46,43 @@ export interface Alert {
   /** Time of that position. It can be older than the alert (spec 6.1). */
   position_time: string | null;
   battery_pct: number | null;
+  /** A stray row's package. Read only for the alerts log; absent among the open alerts. */
+  subject?: string | null;
+}
+
+export type Mark = "may_notify" | "silent";
+
+/**
+ * The curation columns of `devices` (docs/curation/contract.md, section 3). They are read apart
+ * from the rest of the device, so that Home never depends on them.
+ */
+export interface CurationState {
+  /** When the phone last sent anything about curation. null: never. */
+  curation_at: string | null;
+  /** When the phone's list of apps last arrived. null: never. */
+  apps_at: string | null;
+  /** null until the phone reports it. */
+  dnd_on: boolean | null;
+  notification_access: boolean | null;
+  /** May the phone clear notifications. */
+  clearing: boolean;
+}
+
+/** One app that is on the phone. */
+export interface AppRow {
+  package: string;
+  label: string;
+  /** True for an app that came with the phone. */
+  system: boolean;
+  installed_at: string | null;
+  first_seen_at: string;
+  mark: Mark | null;
+}
+
+export interface AppsData {
+  apps: AppRow[];
+  /** Notifications per package over the last COUNT_DAYS days. A package with none is absent. */
+  counts: Record<string, number>;
 }
 
 /** Everything the Home view shows, read in one go. */
@@ -57,6 +94,8 @@ export interface HomeData {
   telegramBroken: boolean;
   /** `watchdog_status.last_ok_at`. */
   watchdogLastOk: string | null;
+  /** null when there is no device, or when the curation columns could not be read. */
+  curation: CurationState | null;
 }
 
 export interface SetModeResult {
@@ -79,4 +118,10 @@ export interface Api {
   alerts(deviceId: string): Promise<Alert[]>;
   setMode(deviceId: string, action: ModeAction): Promise<SetModeResult>;
   acknowledgeSos(alertId: string): Promise<boolean>;
+  /** The apps on the phone and their notification counts (contract, section 3). */
+  apps(deviceId: string, nowMs: number): Promise<AppsData>;
+  /** False when the phone never reported that app. Rejects with the reason when refused. */
+  setAppMark(deviceId: string, pkg: string, mark: Mark | null): Promise<boolean>;
+  /** False for an unknown device. Rejects with the reason when refused. */
+  setClearing(deviceId: string, on: boolean): Promise<boolean>;
 }
