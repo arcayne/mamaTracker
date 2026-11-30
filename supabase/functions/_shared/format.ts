@@ -117,8 +117,10 @@ const OPENED: Record<AlertKind, KindSpec> = {
   dnd_off: {
     plain: true,
     title: "⚠️ Do Not Disturb is off",
+    // "Has not", not "could not": the phone switches it back on only where an admin has asked for
+    // that and Android allows it, and reports `false` in every other case too (contract, section 1).
     body: (c) =>
-      "Do Not Disturb is off on the phone and Seguiment could not switch it back on. " +
+      "Do Not Disturb is off on the phone and Seguiment has not switched it back on. " +
       `Noticed at ${formatClock(c.opened_at)}.`,
   },
 };
