@@ -13,6 +13,42 @@ interface CurationPort {
 
     /** The answer to a request that carried [sent]. [answer] is null when the server stored no block. */
     fun onAnswer(sent: CurationDto, answer: CurationAnswerDto?)
+
+    /**
+     * Something about curation did not work in this cycle. [what] names the kind of failure,
+     * never an exception's message. A list of apps that was not sent also names the first package
+     * the server would refuse. Kept for the setup checklist only, never sent or logged: the cycle
+     * itself goes on.
+     */
+    fun onProblem(what: String)
+}
+
+/** The last thing about curation that did not work, and when. */
+data class CurationProblem(val what: String, val wallMs: Long)
+
+/**
+ * The server's rules for a list of apps (`parseApps` in supabase/functions/_shared/curation.ts,
+ * and the database for the first one). It ignores a list that breaks one and cannot say so, so
+ * such a list is not sent. A test compares the pattern and the length with the server's file.
+ */
+object AppListRules {
+    const val PACKAGE = """^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$"""
+    const val MAX_PACKAGE = 255
+    private val pattern = Regex(PACKAGE)
+
+    fun sendable(pkg: String): Boolean = pkg.length <= MAX_PACKAGE && pattern.matches(pkg)
+
+    /**
+     * Why the server would ignore this list, or null when it would take it. The whole list is
+     * held back, never the one app: an app left out is a stray that nobody hears about.
+     */
+    fun refusal(packages: List<String>, self: String): String? {
+        if (self !in packages) return "this app is not in it"
+        if (packages.size > Config.MAX_APPS) return "more than ${Config.MAX_APPS} apps"
+        val bad = packages.filterNot(::sendable)
+        if (bad.isEmpty()) return null
+        return "${bad.size} with a name the server does not take, first ${bad.first().take(80)}"
+    }
 }
 
 /** What the reporter asks of the phone. Implemented in `platform/`. */
@@ -87,6 +123,23 @@ class CurationReporter(
     private var unboundSinceElapsedMs: Long? = null
 
     /**
+     * When the server last answered a block, since the app started. Not stored: in live mode
+     * that would be a write every minute.
+     */
+    @Volatile
+    var answeredWallMs: Long? = null
+        private set
+
+    /** The last curation problem, for the setup checklist. Stored, so a restart does not hide it. */
+    val problem: CurationProblem?
+        get() = store.get(PROBLEM)?.let { stored ->
+            val at = stored.substringBefore('|').toLongOrNull() ?: return null
+            CurationProblem(stored.substringAfter('|'), at)
+        }
+
+    override fun onProblem(what: String) = store.put(PROBLEM, "${clocks.wallMs()}|$what")
+
+    /**
      * The admins' choice, made on the setup checklist (row 12): switch Do Not Disturb back on
      * whenever it is found off. Off until an admin ticks it. Seeing Do Not Disturb on decides
      * nothing: a schedule or one tap by accident would otherwise leave the phone silent for good.
@@ -117,6 +170,7 @@ class CurationReporter(
         // No answer: the block was skipped or could not be stored. The switch and the marks stay
         // (contract, "What the phone gets back", rule 4), and a list of apps goes again later.
         if (answer == null) return
+        answeredWallMs = clocks.wallMs()
         sent.apps?.let { apps ->
             store.put(APPS_FINGERPRINT, fingerprint(apps.map { Triple(it.pkg, it.system, it.installedAt) }))
             store.put(APPS_SENT_AT, clocks.wallMs().toString())
@@ -146,8 +200,12 @@ class CurationReporter(
         lookNow = false // before the list is read, so an app installed meanwhile asks for another look
         lastLookElapsedMs = elapsed
         val apps = env.installed().sortedBy { it.pkg }.map { Triple(it.pkg, it.system, it.installedAtMs?.let(IsoTime::format)) }
-        // The server ignores a list without Seguiment or with too many apps, and it cannot say so.
-        if (apps.none { it.first == self } || apps.size > Config.MAX_APPS) return null
+        // A list the server would ignore is not sent: its answer would look like any other, and
+        // the list would count as delivered. The checklist says why instead.
+        AppListRules.refusal(apps.map { it.first }, self)?.let { why ->
+            onProblem("app list not sent: $why")
+            return null
+        }
         val sentAt = store.get(APPS_SENT_AT)?.toLongOrNull()
         val recent = sentAt != null && nowWallMs - sentAt in 0 until Config.APPS_RESEND_MS
         if (recent && fingerprint(apps) == store.get(APPS_FINGERPRINT)) return null
@@ -194,6 +252,7 @@ class CurationReporter(
         const val APPS_FINGERPRINT = "apps_fingerprint"
         const val APPS_SENT_AT = "apps_sent_at"
         const val KEEP_DND_ON = "keep_dnd_on"
+        const val PROBLEM = "problem"
 
         /**
          * Changes when an app comes or goes, or when an install time changes (an app removed and

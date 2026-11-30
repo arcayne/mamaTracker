@@ -434,6 +434,24 @@ class UploaderTest {
         assertFalse(hasCuration(0))
         assertTrue(queue.oldestFixes(10).isEmpty())
         assertTrue(curation.answers.isEmpty())
+        // Its kind only: the message may hold something read from the phone.
+        assertEquals(listOf("report not built: IllegalStateException"), curation.problems)
+    }
+
+    @Test
+    fun aProblemThatCannotBeNotedCostsNothingEither() = scope.runTest {
+        curation.failing = IllegalStateException("no package manager")
+        curation.failingProblem = IllegalStateException("disk full")
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(queue.oldestFixes(10).isEmpty())
+    }
+
+    @Test
+    fun aCycleWithoutACurationProblemNotesNone() = scope.runTest {
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(curation.problems.isEmpty())
     }
 
     @Test
@@ -443,6 +461,7 @@ class UploaderTest {
         assertEquals(CycleResult.DONE, withCuration.run())
         assertFalse(hasCuration(0))
         assertTrue(queue.oldestFixes(10).isEmpty())
+        assertEquals(listOf("report not built in time"), curation.problems)
     }
 
     @Test
@@ -452,6 +471,7 @@ class UploaderTest {
         assertEquals(CycleResult.DONE, withCuration.run())
         assertTrue(queue.oldestFixes(10).isEmpty())
         assertEquals(now, counters.lastOkWallMs)
+        assertEquals(listOf("answer not applied: IllegalStateException"), curation.problems)
     }
 
     @Test

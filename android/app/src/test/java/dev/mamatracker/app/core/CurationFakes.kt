@@ -53,6 +53,8 @@ class FakeCuration(var block: CurationDto = CurationDto(dndOn = true)) : Curatio
     var beforeBlock: suspend () -> Unit = {}
     val answers = mutableListOf<Pair<CurationDto, CurationAnswerDto?>>()
     var failingAnswer: Exception? = null
+    val problems = mutableListOf<String>()
+    var failingProblem: Exception? = null
 
     override suspend fun block(): CurationDto {
         asked++
@@ -64,5 +66,10 @@ class FakeCuration(var block: CurationDto = CurationDto(dndOn = true)) : Curatio
     override fun onAnswer(sent: CurationDto, answer: CurationAnswerDto?) {
         failingAnswer?.let { throw it }
         answers += sent to answer
+    }
+
+    override fun onProblem(what: String) {
+        failingProblem?.let { throw it }
+        problems += what
     }
 }

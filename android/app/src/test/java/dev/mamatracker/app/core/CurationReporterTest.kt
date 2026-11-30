@@ -140,13 +140,83 @@ class CurationReporterTest {
     }
 
     @Test
-    fun aListWithoutSeguimentOrWithTooManyAppsIsNotSent() = runTest {
+    fun aListWithoutSeguimentOrWithTooManyAppsIsNotSentAndTheChecklistCanSayWhy() = runTest {
         env.apps = env.apps.filter { it.pkg != "dev.mamatracker.app" }
         assertNull(reporter.block().apps)
+        assertEquals("app list not sent: this app is not in it", reporter.problem?.what)
         env.apps = (0..Config.MAX_APPS).map { InstalledApp("com.example.a$it", false, 1L) } +
             InstalledApp("dev.mamatracker.app", false, 1L)
         reporter.appInstalled()
         assertNull(reporter.block().apps)
+        assertEquals("app list not sent: more than ${Config.MAX_APPS} apps", reporter.problem?.what)
+    }
+
+    @Test
+    fun aListWithANameTheServerWouldRefuseIsHeldBackWholeAndTheChecklistCanSayWhy() = runTest {
+        env.apps = env.apps + InstalledApp("com.exa-mple.odd", false, 1L) + InstalledApp("9lives", false, 1L)
+        assertNull(reporter.block().apps)
+        assertEquals(
+            "app list not sent: 2 with a name the server does not take, first 9lives",
+            reporter.problem?.what,
+        )
+        // Held back, so not waiting for a reply: the next look is the usual one.
+        clocks.advance(Config.MINUTE_MS)
+        reporter.block()
+        assertEquals(1, env.looks)
+        // Once the odd apps are gone the list goes, and it counts as delivered only then.
+        env.apps = env.apps.filter { AppListRules.sendable(it.pkg) }
+        clocks.advance(Config.APPS_CHECK_MS)
+        assertEquals(3, checkIn().apps!!.size)
+    }
+
+    @Test
+    fun thePackageRuleIsTheServersRule() {
+        for (ok in listOf("android", "com.example.app_1", "a.1b", "A9._x")) assertTrue(ok, AppListRules.sendable(ok))
+        for (bad in listOf("", "1a.b", "com..x", "com.example.", ".com", "com.exa-mple", "com.example\n", "com.exämple")) {
+            assertFalse(bad, AppListRules.sendable(bad))
+        }
+        assertTrue(AppListRules.sendable("a".repeat(AppListRules.MAX_PACKAGE)))
+        assertFalse(AppListRules.sendable("a".repeat(AppListRules.MAX_PACKAGE + 1)))
+    }
+
+    /** The server's own file, so that a change to its rule cannot pass unnoticed here. */
+    @Test
+    fun thePackageRuleIsWrittenTheSameInTheServersFile() {
+        val path = "supabase/functions/_shared/curation.ts"
+        val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, path).exists() }
+        val server = java.io.File(root, path).readText()
+        assertTrue("PACKAGE differs from $path", "const PACKAGE = /${AppListRules.PACKAGE}/;" in server)
+        assertTrue("MAX_PACKAGE differs from $path", "const MAX_PACKAGE = ${AppListRules.MAX_PACKAGE};" in server)
+    }
+
+    // What went wrong last, for the setup checklist
+
+    @Test
+    fun aProblemIsKeptWithItsTimeAndSurvivesARestart() {
+        assertNull(reporter.problem)
+        reporter.onProblem("report not built in time")
+        val at = clocks.wallMs()
+        clocks.advance(Config.MINUTE_MS)
+        assertEquals(CurationProblem("report not built in time", at), reporter().problem)
+    }
+
+    @Test
+    fun aLaterProblemReplacesTheEarlierOne() {
+        reporter.onProblem("report not built in time")
+        clocks.advance(Config.MINUTE_MS)
+        reporter.onProblem("answer not applied: IllegalStateException")
+        assertEquals(CurationProblem("answer not applied: IllegalStateException", clocks.wallMs()), reporter.problem)
+    }
+
+    @Test
+    fun theTimeOfTheServersLastAnswerIsKnownAndAMissingAnswerDoesNotCount() = runTest {
+        assertNull(reporter.answeredWallMs)
+        checkIn()
+        val at = clocks.wallMs()
+        assertEquals(at, reporter.answeredWallMs)
+        clocks.advance(Config.NORMAL_INTERVAL_MS)
+        checkIn(answer = null)
+        assertEquals(at, reporter.answeredWallMs)
     }
 
     @Test

@@ -153,7 +153,10 @@ class Uploader(
         suspend fun block(): CurationDto? {
             if (blockAsked || curation == null) return null
             blockAsked = true
-            return guarded { withTimeoutOrNull(Config.CURATION_BLOCK_MS) { curation.block() } }
+            return guarded("report not built") {
+                withTimeoutOrNull(Config.CURATION_BLOCK_MS) { curation.block() }
+                    ?: null.also { noteProblem("report not built in time") }
+            }
         }
 
         // 1. Priority request: the events alone, so an SOS never waits behind a backlog.
@@ -265,15 +268,29 @@ class Uploader(
         return CycleResult.UNAUTHORIZED
     }
 
-    /** Curation work: an exception from it is dropped, so that it can never fail an upload cycle. */
-    private suspend fun <T> guarded(work: suspend () -> T): T? =
+    /**
+     * Curation work: an exception from it is dropped, so that it can never fail an upload cycle,
+     * and noted for the setup checklist. Only its kind is noted: a message may carry something
+     * read from the phone.
+     */
+    private suspend fun <T> guarded(what: String, work: suspend () -> T): T? =
         try {
             work()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            noteProblem("$what: ${e.javaClass.simpleName}")
             null
         }
+
+    /** Noting a problem is curation work too: it must not fail the cycle either. */
+    private fun noteProblem(what: String) {
+        try {
+            curation?.onProblem(what)
+        } catch (e: Exception) {
+            // Nothing more can be done about it here.
+        }
+    }
 
     /**
      * Applies a 200. Returns how many of [fixIds] left the queue, or null when the body is unreadable.
@@ -299,7 +316,7 @@ class Uploader(
         mode.setUnconfirmed(queue.latestEventPressWallMs())
         mode.onServerMode(r.mode, r.liveRemainingS)
         // Last, after everything tracking needs from this answer has been applied.
-        if (block != null) guarded { curation?.onAnswer(block, Wire.curationAnswer(r)) }
+        if (block != null) guarded("answer not applied") { curation?.onAnswer(block, Wire.curationAnswer(r)) }
         return done.size
     }
 }

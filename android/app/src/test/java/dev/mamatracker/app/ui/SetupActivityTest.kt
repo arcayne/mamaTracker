@@ -13,6 +13,7 @@ import dev.mamatracker.app.App
 import dev.mamatracker.app.CurationListener
 import dev.mamatracker.app.GraphTestApp
 import dev.mamatracker.app.core.ClearingRules
+import dev.mamatracker.app.core.CurationProblem
 import dev.mamatracker.app.core.MARK_SILENT
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(AndroidJUnit4::class)
 @Config(application = GraphTestApp::class)
@@ -102,6 +104,59 @@ class SetupActivityTest {
         val later = SetupActivity.dndTexts(canRestore = false).joinToString()
         assertFalse("Keep it on" in later)
         assertTrue("Android 15" in later)
+    }
+
+    private val row11 = "11. Curation: notification access for this app"
+    private val row12 = "12. Curation: Do Not Disturb is on"
+    private fun aSecondPasses() = ShadowLooper.idleMainLooper(SetupActivity.CURATION_REFRESH_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    @Test
+    fun theCurationRowsFollowAChangeWhileTheChecklistStaysInFront() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        val activity = Robolectric.buildActivity(SetupActivity::class.java).setup().get()
+        val content = activity.findViewById<View>(android.R.id.content)
+        val box = boxes(content).single { it.text.startsWith("Keep it on") }
+        assertTrue("[  ] $row12" in texts(content))
+        assertFalse(box.isEnabled)
+
+        // From the quick settings and the system's list: neither brings the checklist back to the front.
+        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        shadowOf(nm).setNotificationListenerAccessGranted(ComponentName(context, CurationListener::class.java), true)
+        assertTrue("[  ] $row12" in texts(content))
+        aSecondPasses()
+        assertTrue("[OK] $row11" in texts(content))
+        assertTrue("[OK] $row12" in texts(content))
+        assertTrue(box.isEnabled)
+
+        App.graph(context).curation.onProblem("report not built in time")
+        aSecondPasses()
+        assertTrue(texts(content).any { "Last problem: report not built in time" in it })
+    }
+
+    @Test
+    fun aChecklistThatIsNotInFrontStopsLooking() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        val controller = Robolectric.buildActivity(SetupActivity::class.java).setup()
+        val content = controller.get().findViewById<View>(android.R.id.content)
+        controller.pause()
+        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        aSecondPasses()
+        aSecondPasses()
+        assertTrue("[  ] $row12" in texts(content))
+        controller.resume()
+        assertTrue("[OK] $row12" in texts(content))
+    }
+
+    @Test
+    fun theTraceLineSaysWhenTheServerLastAnsweredAndWhatLastWentWrong() {
+        val time = { ms: Long -> "t$ms" }
+        assertEquals("No answer from the server since the app started. No problem noted.", SetupActivity.traceText(null, null, time))
+        assertEquals(
+            "Last answer from the server: t7. Last problem: report not built in time (t5).",
+            SetupActivity.traceText(7, CurationProblem("report not built in time", 5), time),
+        )
     }
 
     @Test
