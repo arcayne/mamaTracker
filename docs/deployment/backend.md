@@ -269,3 +269,46 @@ Expected: `0`. The real device is created with `deno task create-device "<name>"
 - A new Telegram group or bot: update `.env.admin`, run `deno task telegram-test`, then run `(set -a; . ./.env.admin; set +a; supabase secrets set TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" TELEGRAM_CHAT_ID="$TELEGRAM_CHAT_ID")`.
 - A new cron secret: make one with `openssl rand -hex 32`, run `supabase secrets set CRON_SECRET=NEW-SECRET`, then in the SQL Editor `select vault.update_secret((select id from vault.secrets where name = 'cron_secret'), 'NEW-SECRET');`. Check as in section 7, delete the saved SQL Editor snippet, and clear the two commands from your shell history.
 - A lost or leaked device token: `deno task create-device --rotate`, then type the new token into the phone.
+
+## 11. Curation update (November 2026)
+
+This adds the curation tables and functions (`docs/curation/contract.md`) to the backend that is already running. The phone app in use keeps working throughout: it sends no curation data until its own update is installed.
+
+Deploy in this order: this section, then the dashboard, then the phone.
+
+1. Apply the four new migrations:
+
+   ```bash
+   supabase db push
+   ```
+
+   Expected: it lists `20261129000100_curation_schema.sql` to `20261129000400_curation_purge.sql` and asks to confirm. Nothing dated `20261109…` is listed.
+
+2. Deploy the two functions that changed. `watchdog` has no change of its own, but it sends the messages that a check-in could not send, and it carries its own copy of the message wording: left undeployed, it cannot word the new kinds of message and they are never sent.
+
+   ```bash
+   supabase functions deploy ingest
+   ```
+
+   ```bash
+   supabase functions deploy watchdog
+   ```
+
+3. Check that `ingest` still refuses a caller without a device token:
+
+   ```bash
+   (set -a; . ./.env.admin; set +a; curl -s -X POST "$SUPABASE_URL/functions/v1/ingest"; echo)
+   ```
+
+   Expected: `{"error":"unauthorized"}`.
+
+4. In the SQL Editor, check the new nightly job and that the phone is still checking in:
+
+   ```sql
+   select jobname, schedule from cron.job order by jobname;
+   select name, last_ingest_at, clearing, curation_at from public.devices;
+   ```
+
+   Expected: the first result includes `purge-curation` at `23 3 * * *` beside the jobs that were there before. In the second, `last_ingest_at` is recent (within the last hour or so, and it moves on at the next check-in), `clearing` is `false` and `curation_at` is empty.
+
+5. Wait for the phone's next hourly check-in and confirm on the dashboard that a new location arrived. If none arrives within two hours, put the previous version of `ingest` back: check out the commit before this change, run `supabase functions deploy ingest`, and return to your branch. Leave `watchdog` as deployed. The four migrations can stay: they add to the database and the previous function ignores what they added.

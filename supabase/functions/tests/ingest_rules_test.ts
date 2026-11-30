@@ -1,5 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { admin, getAlerts, getDevice, type Harness, HOUR, it, MIN, must } from "./helpers.ts";
+import {
+  admin, getAlerts, getDevice, type Harness, HOUR, it, MIN, must, openKinds,
+} from "./helpers.ts";
 import { arrange, body, fix, ms, post, sos, statusOk } from "./ingest_helpers.ts";
 
 /** Opens a condition alert the way the watchdog would, without sending anything. */
@@ -9,12 +11,6 @@ async function openAlert(h: Harness, deviceId: string, kind: string) {
       p_device_id: deviceId, p_kind: kind, p_now: h.clock.iso(), p_battery: null,
     }),
   );
-}
-
-/** `kind` of every alert that is still open, sorted. */
-async function openKinds(deviceId: string): Promise<string[]> {
-  return (await getAlerts(deviceId)).filter((a) => a.resolved_at === null).map((a) => a.kind)
-    .sort();
 }
 
 const phases = (alert: Record<string, any>): string[] =>

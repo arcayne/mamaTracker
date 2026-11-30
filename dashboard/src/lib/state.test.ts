@@ -67,6 +67,9 @@ test("every alert kind has a plain label", () => {
   expect(alertLabel("stale_location")).toBe("Location is old");
   expect(alertLabel("location_off")).toBe("Location switched off");
   expect(alertLabel("permission_lost")).toBe("Location permission lost");
+  expect(alertLabel("stray")).toBe("New app installed");
+  expect(alertLabel("notification_access_lost")).toBe("Notification access lost");
+  expect(alertLabel("dnd_off")).toBe("Do Not Disturb is off");
 });
 
 test("applyModeResult shows the server's answer on the row that is on screen", () => {

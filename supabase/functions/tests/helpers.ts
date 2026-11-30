@@ -193,6 +193,12 @@ export async function getAlerts(deviceId: string): Promise<Record<string, any>[]
   ) as Record<string, any>[];
 }
 
+/** `kind` of every alert of the device that is still open, sorted. */
+export async function openKinds(deviceId: string): Promise<string[]> {
+  return (await getAlerts(deviceId)).filter((a) => a.resolved_at === null).map((a) => a.kind)
+    .sort();
+}
+
 /** Returns the id of an auth user with this email, creating it if needed. */
 export async function ensureUser(email: string): Promise<string> {
   const created = await admin.auth.admin.createUser({
