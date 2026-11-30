@@ -3,6 +3,7 @@ package dev.mamatracker.app.core
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 /** The `ingest` contract (spec 6.4, `supabase/functions/_shared/validate.ts`). */
 @Serializable
@@ -51,7 +52,38 @@ data class IngestRequest(
     @SerialName("fcm_token") val fcmToken: String?,
     val events: List<EventDto>,
     val fixes: List<FixDto>,
+    /** Left out of the priority request: the server skips it beside an SOS (curation contract, rule 4). */
+    val curation: CurationDto? = null,
 )
+
+/** One installed app in the `curation` block (docs/curation/contract.md, section 1). */
+@Serializable
+data class AppDto(
+    @SerialName("package") val pkg: String,
+    /** Null when the phone could not read it: the server then shows the package. */
+    val label: String?,
+    val system: Boolean,
+    /** The first install, the same string every time: the server compares it to tell a new install from an update. */
+    @SerialName("installed_at") val installedAt: String?,
+)
+
+/** A running total: the notifications one app has posted so far on one of the phone's local days. */
+@Serializable
+data class CountDto(@SerialName("package") val pkg: String, val day: String, val count: Int)
+
+/** The `curation` block of a full check-in. A null field is left out, which the server reads as "not reported". */
+@Serializable
+data class CurationDto(
+    /** A full snapshot, or null when nothing changed since the last one the server answered. */
+    val apps: List<AppDto>? = null,
+    @SerialName("notification_counts") val notificationCounts: List<CountDto> = emptyList(),
+    @SerialName("dnd_on") val dndOn: Boolean? = null,
+    @SerialName("notification_access") val notificationAccess: Boolean? = null,
+)
+
+/** What the server answers to a stored block: the clearing switch and the mark of every marked app. */
+@Serializable
+data class CurationAnswerDto(val clearing: Boolean, val marks: Map<String, String> = emptyMap())
 
 /** The fallback of spec 5.4: events reduced to `id` and `kind`, no status, no fixes. */
 @Serializable
@@ -70,6 +102,8 @@ data class IngestResponse(
     @SerialName("accepted_ids") val acceptedIds: List<String> = emptyList(),
     @SerialName("rejected_ids") val rejectedIds: List<String> = emptyList(),
     @SerialName("notified_event_ids") val notifiedEventIds: List<String> = emptyList(),
+    /** Kept raw and read by [Wire.curationAnswer]: a flaw in it must not cost the rest of the answer. */
+    val curation: JsonElement? = null,
 )
 
 object Wire {
@@ -86,6 +120,17 @@ object Wire {
     fun decodeResponse(body: String): IngestResponse? =
         try {
             json.decodeFromString(IngestResponse.serializer(), body)
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * The curation part of an answer. Null when the answer has none, and when it cannot be read:
+     * either way the phone keeps the switch and the marks it has (curation contract, rule 4).
+     */
+    fun curationAnswer(r: IngestResponse): CurationAnswerDto? =
+        try {
+            r.curation?.let { json.decodeFromJsonElement(CurationAnswerDto.serializer(), it) }
         } catch (e: Exception) {
             null
         }

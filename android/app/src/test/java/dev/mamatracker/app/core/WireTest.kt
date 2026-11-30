@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,5 +78,74 @@ class WireTest {
     fun aBrokenResponseDecodesToNull() {
         assertEquals(null, Wire.decodeResponse("not json"))
         assertEquals(null, Wire.decodeResponse("""{"accepted_ids":[]}"""))
+    }
+
+    private fun request(curation: CurationDto?) =
+        IngestRequest("2026-11-09T14:32:05.000Z", status, null, emptyList(), emptyList(), curation)
+
+    @Test
+    fun aRequestWithoutCurationHasNoSuchField() {
+        assertFalse(Wire.encode(request(null)).contains("curation"))
+    }
+
+    @Test
+    fun theCurationBlockUsesTheContractNames() {
+        val body = Wire.encode(
+            request(
+                CurationDto(
+                    apps = listOf(AppDto("com.example.chat", "Chat", false, "2025-03-02T18:21:07.000Z")),
+                    notificationCounts = listOf(CountDto("com.example.chat", "2026-12-01", 14)),
+                    dndOn = true,
+                    notificationAccess = false,
+                ),
+            ),
+        )
+        val c = Json.parseToJsonElement(body).jsonObject["curation"]!!.jsonObject
+        val app = c["apps"]!!.jsonArray[0].jsonObject
+        assertEquals("com.example.chat", app["package"]!!.jsonPrimitive.content)
+        assertEquals("Chat", app["label"]!!.jsonPrimitive.content)
+        assertEquals("false", app["system"]!!.jsonPrimitive.content)
+        assertEquals("2025-03-02T18:21:07.000Z", app["installed_at"]!!.jsonPrimitive.content)
+        val count = c["notification_counts"]!!.jsonArray[0].jsonObject
+        assertEquals("com.example.chat", count["package"]!!.jsonPrimitive.content)
+        assertEquals("2026-12-01", count["day"]!!.jsonPrimitive.content)
+        assertEquals("14", count["count"]!!.jsonPrimitive.content)
+        assertEquals("true", c["dnd_on"]!!.jsonPrimitive.content)
+        assertEquals("false", c["notification_access"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun anEmptyBlockIsStillSentAndLeavesOutWhatIsNotReported() {
+        val c = Json.parseToJsonElement(Wire.encode(request(CurationDto()))).jsonObject["curation"]!!.jsonObject
+        assertFalse(c.containsKey("apps")) // absent means "nothing changed", never "no apps"
+        assertFalse(c.containsKey("dnd_on"))
+        assertFalse(c.containsKey("notification_access"))
+        assertEquals(0, c["notification_counts"]!!.jsonArray.size)
+    }
+
+    @Test
+    fun theCurationAnswerIsRead() {
+        val r = Wire.decodeResponse(
+            """{"mode":"normal","curation":{"clearing":true,"marks":{"com.example.chat":"may_notify","com.example.game":"silent"},"later":1}}""",
+        )!!
+        assertEquals(
+            CurationAnswerDto(true, mapOf("com.example.chat" to "may_notify", "com.example.game" to "silent")),
+            Wire.curationAnswer(r),
+        )
+    }
+
+    @Test
+    fun anAnswerWithoutCurationHasNone() {
+        assertNull(Wire.curationAnswer(Wire.decodeResponse("""{"mode":"normal"}""")!!))
+    }
+
+    @Test
+    fun aFlawedCurationAnswerCostsOnlyItself() {
+        for (flawed in listOf("null", "7", "[]", """{"marks":{}}""", """{"clearing":"yes"}""", """{"clearing":true,"marks":{"a.b":3}}""")) {
+            val r = Wire.decodeResponse("""{"mode":"live","live_remaining_s":60,"accepted_ids":["a"],"curation":$flawed}""")
+            assertEquals(flawed, "live", r!!.mode)
+            assertEquals(flawed, listOf("a"), r.acceptedIds)
+            assertNull(flawed, Wire.curationAnswer(r))
+        }
     }
 }
