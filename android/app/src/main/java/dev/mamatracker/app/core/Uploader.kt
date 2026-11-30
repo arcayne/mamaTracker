@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 data class HttpReply(val code: Int, val body: String)
@@ -53,6 +54,11 @@ fun reportedMode(mode: Mode, serviceRunning: Boolean): Mode = if (serviceRunning
  * then its own, which [Config.UPLOAD_WAKE_LOCK_MS] covers; the rest of a backlog goes next cycle.
  * Only a newly queued event (an SOS press) cuts the backlog short sooner, so that frequent
  * ordinary requests cannot starve it.
+ *
+ * Curation (docs/curation/contract.md) rides on the first request of a cycle that is not the
+ * priority request, once per cycle. It is asked for only after the priority request has been
+ * answered, the cycle waits [Config.CURATION_BLOCK_MS] for it at most, and no exception from it
+ * and nothing it returns can fail the cycle.
  */
 class Uploader(
     private val queue: QueueStore,
@@ -62,6 +68,7 @@ class Uploader(
     private val mode: ModeController,
     private val clocks: Clocks,
     private val scope: CoroutineScope,
+    private val curation: CurationPort? = null,
 ) {
     private val lock = Any()
     /** Callers waiting for the next cycle, which has not started yet. */
@@ -141,6 +148,13 @@ class Uploader(
             }
             return token
         }
+        // One curation block per cycle, built when the first request that can carry it is about to go.
+        var blockAsked = false
+        suspend fun block(): CurationDto? {
+            if (blockAsked || curation == null) return null
+            blockAsked = true
+            return guarded { withTimeoutOrNull(Config.CURATION_BLOCK_MS) { curation.block() } }
+        }
 
         // 1. Priority request: the events alone, so an SOS never waits behind a backlog.
         val events = queue.events()
@@ -176,11 +190,11 @@ class Uploader(
             val batch = queue.oldestFixes(Config.FIXES_PER_REQUEST)
             if (batch.isEmpty()) break
             val ids = batch.map { it.id }.toSet()
-            val reply = post(full(emptyList(), batch, token())) ?: return CycleResult.FAILED
+            val (reply, block) = postWithCuration(emptyList(), batch, token(), block()) ?: return CycleResult.FAILED
             sent = true
             when (reply.code) {
                 200 -> {
-                    val removed = applyOk(reply, emptySet(), ids) ?: return CycleResult.FAILED
+                    val removed = applyOk(reply, emptySet(), ids, block) ?: return CycleResult.FAILED
                     if (removed == 0) break // the server kept them back; they go again next cycle
                 }
                 400 -> { // a malformed envelope is a bug: drop this batch, count it, go on
@@ -194,9 +208,9 @@ class Uploader(
 
         // 3. Heartbeat.
         if (!sent) {
-            val reply = post(full(emptyList(), emptyList(), token())) ?: return CycleResult.FAILED
+            val (reply, block) = postWithCuration(emptyList(), emptyList(), token(), block()) ?: return CycleResult.FAILED
             when (reply.code) {
-                200 -> applyOk(reply, emptySet(), emptySet()) ?: return CycleResult.FAILED
+                200 -> applyOk(reply, emptySet(), emptySet(), block) ?: return CycleResult.FAILED
                 401 -> return unauthorized()
                 else -> return CycleResult.FAILED
             }
@@ -204,7 +218,23 @@ class Uploader(
         return CycleResult.DONE
     }
 
-    private fun full(events: List<QueuedEvent>, fixes: List<QueuedFix>, token: String?): String = Wire.encode(
+    /**
+     * Sends a full request with [block]. The server never refuses a request for its curation
+     * block, but if it does refuse one that carries a block, the same request goes again without
+     * it before anything is given up: tracking comes first. Returns the reply and the block it
+     * answers (null when the reply is to the request without one), or null when no answer came.
+     */
+    private suspend fun postWithCuration(
+        events: List<QueuedEvent>, fixes: List<QueuedFix>, token: String?, block: CurationDto?,
+    ): Pair<HttpReply, CurationDto?>? {
+        val reply = post(full(events, fixes, token, block)) ?: return null
+        if (reply.code != 400 || block == null) return reply to block
+        return post(full(events, fixes, token))?.let { it to null }
+    }
+
+    private fun full(
+        events: List<QueuedEvent>, fixes: List<QueuedFix>, token: String?, block: CurationDto? = null,
+    ): String = Wire.encode(
         IngestRequest(
             sentAt = IsoTime.format(clocks.wallMs()),
             status = env.status(reportedMode(mode.effective(), env.serviceRunning()), counters.rejectedCount),
@@ -219,6 +249,7 @@ class Uploader(
                 FixDto(it.id, IsoTime.format(it.recordedAtWallMs), IsoTime.format(it.locationTimeWallMs), it.lat, it.lon,
                     it.accuracyM, it.provider, it.fresh, it.batteryPct, it.charging, it.mode)
             },
+            curation = block,
         ),
     )
 
@@ -234,8 +265,23 @@ class Uploader(
         return CycleResult.UNAUTHORIZED
     }
 
-    /** Applies a 200. Returns how many of [fixIds] left the queue, or null when the body is unreadable. */
-    private suspend fun applyOk(reply: HttpReply, eventIds: Set<String>, fixIds: Set<String>): Int? {
+    /** Curation work: an exception from it is dropped, so that it can never fail an upload cycle. */
+    private suspend fun <T> guarded(work: suspend () -> T): T? =
+        try {
+            work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * Applies a 200. Returns how many of [fixIds] left the queue, or null when the body is unreadable.
+     * [block] is the curation block the request carried, if any.
+     */
+    private suspend fun applyOk(
+        reply: HttpReply, eventIds: Set<String>, fixIds: Set<String>, block: CurationDto? = null,
+    ): Int? {
         val r = Wire.decodeResponse(reply.body) ?: return null
         counters.tokenRejected = false
         counters.lastOkWallMs = clocks.wallMs()
@@ -252,6 +298,8 @@ class Uploader(
         // Release the hold first, so that the server's instruction in this same answer applies (spec 5.3).
         mode.setUnconfirmed(queue.latestEventPressWallMs())
         mode.onServerMode(r.mode, r.liveRemainingS)
+        // Last, after everything tracking needs from this answer has been applied.
+        if (block != null) guarded { curation?.onAnswer(block, Wire.curationAnswer(r)) }
         return done.size
     }
 }
