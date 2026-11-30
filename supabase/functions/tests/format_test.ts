@@ -165,7 +165,7 @@ Deno.test("the notification-access and Do Not Disturb messages", () => {
   ].join("\n"));
   assertEquals(formatMessage(ctx({ kind: "dnd_off" }), NOW), [
     "⚠️ Do Not Disturb is off: Mum's phone",
-    "Do Not Disturb is off on the phone and Seguiment could not switch it back on. " +
+    "Do Not Disturb is off on the phone and Seguiment has not switched it back on. " +
     "Noticed at 12:40 on 9 Nov.",
   ].join("\n"));
 });
