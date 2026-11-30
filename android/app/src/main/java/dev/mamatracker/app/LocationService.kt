@@ -95,10 +95,27 @@ class LocationService : Service() {
         }
     }
 
+    /**
+     * A new app: check in now, so that a stray is announced within moments and not at the next
+     * hourly tick (docs/curation/contract.md). An update of an app is not a new app.
+     */
+    private val appInstalled = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            graph.curation.appInstalled()
+            scope.launch { withWakeLock("upload") { graph.uploader.run() } }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         running = true
         graph.mode.addListener(modeListener)
+        // Exported for the same reason as below: only the system can send PACKAGE_ADDED.
+        ContextCompat.registerReceiver(
+            this, appInstalled, IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") },
+            ContextCompat.RECEIVER_EXPORTED,
+        )
         // Exported because the sender is a system process. Safe: no app can send MODE_CHANGED_ACTION.
         ContextCompat.registerReceiver(
             this, locationSwitch, IntentFilter(LocationManager.MODE_CHANGED_ACTION), ContextCompat.RECEIVER_EXPORTED,
@@ -127,6 +144,7 @@ class LocationService : Service() {
         running = false
         graph.mode.removeListener(modeListener)
         unregisterReceiver(locationSwitch)
+        unregisterReceiver(appInstalled)
         if (liveOn) {
             fused.removeLocationUpdates(liveCallback)
             liveLock?.let { if (it.isHeld) it.release() }

@@ -2,9 +2,11 @@ package dev.mamatracker.app
 
 import android.content.Context
 import android.os.SystemClock
+import dev.mamatracker.app.core.CurationReporter
 import dev.mamatracker.app.core.FallbackQueueStore
 import dev.mamatracker.app.core.FixFactory
 import dev.mamatracker.app.core.ModeController
+import dev.mamatracker.app.core.NotificationCounts
 import dev.mamatracker.app.core.QueueStore
 import dev.mamatracker.app.core.TickEnv
 import dev.mamatracker.app.core.TickRunner
@@ -19,6 +21,8 @@ import dev.mamatracker.app.platform.AppPrefs
 import dev.mamatracker.app.platform.FusedLocationSource
 import dev.mamatracker.app.platform.HttpTransport
 import dev.mamatracker.app.platform.KeystoreTokenStore
+import dev.mamatracker.app.platform.PhoneCuration
+import dev.mamatracker.app.platform.PrefsKeyValueStore
 import dev.mamatracker.app.platform.StatusMonitor
 import dev.mamatracker.app.platform.TokenStore
 import dev.mamatracker.app.platform.bootCount
@@ -32,7 +36,14 @@ class Graph(app: Context, scope: CoroutineScope) {
     val queue: QueueStore = FallbackQueueStore(RoomQueueStore(QueueDatabase.open(app).dao()))
     val mode = ModeController(clocks)
     val status = StatusMonitor(app, prefs, tokens) { LocationService.running }
-    val uploader = Uploader(queue, HttpTransport(tokens), status, prefs, mode, clocks, scope)
+
+    // Curation (docs/curation/contract.md). It keeps its state in a file of its own.
+    private val curationStore = PrefsKeyValueStore(app, "curation")
+    val counts = NotificationCounts(curationStore)
+    val phone = PhoneCuration(app, CurationListener.link(app))
+    val curation = CurationReporter(phone, curationStore, counts, clocks, app.packageName)
+
+    val uploader = Uploader(queue, HttpTransport(tokens), status, prefs, mode, clocks, scope, curation)
     val factory = FixFactory(clocks)
     val location = FusedLocationSource(app)
 
