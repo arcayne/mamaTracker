@@ -6,7 +6,10 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
@@ -24,6 +27,9 @@ import androidx.lifecycle.lifecycleScope
 import dev.mamatracker.app.App
 import dev.mamatracker.app.BuildConfig
 import dev.mamatracker.app.LocationService
+import dev.mamatracker.app.core.ClearingRules
+import dev.mamatracker.app.core.CurationProblem
+import dev.mamatracker.app.core.DndRules
 import dev.mamatracker.app.core.CycleResult
 import dev.mamatracker.app.core.DeviceToken
 import dev.mamatracker.app.platform.Contact
@@ -37,6 +43,24 @@ class SetupActivity : ComponentActivity() {
     private lateinit var list: LinearLayout
     private lateinit var finishButton: Button
     private val rows = mutableListOf<Pair<TextView, () -> Boolean>>()
+    /** Rows that do not hold back Finish: curation must never stand in the way of tracking. */
+    private val optional = mutableSetOf<TextView>()
+    private lateinit var curationState: TextView
+    private lateinit var curationTrace: TextView
+    private lateinit var keepDndBox: CheckBox
+
+    /**
+     * The curation rows change with the checklist in front: the listener binds a moment after
+     * access is given, and Do Not Disturb can be switched from the quick settings, which does not
+     * pause this screen. So they are read again every [CURATION_REFRESH_MS] while it is in front.
+     */
+    private val handler = Handler(Looper.getMainLooper())
+    private val curationTick = object : Runnable {
+        override fun run() {
+            refreshCuration()
+            handler.postDelayed(this, CURATION_REFRESH_MS)
+        }
+    }
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         // Denied with no rationale: Android shows no dialog any more, so the button would do nothing.
@@ -139,6 +163,34 @@ class SetupActivity : ComponentActivity() {
         row("10. Test ping received by the server", ::pingOk, pingResult,
             button("Send test ping") { check(pingResult) })
 
+        curationState = note("")
+        curationTrace = note("")
+        optionalRow("11. Curation: notification access for this app", { graph.phone.accessGranted() },
+            note("Optional; it does not block Finish. With it the app counts the notifications of each app and, once " +
+                "clearing is switched on from the web page, clears those of silent apps and of apps nobody has marked. " +
+                "What a notification says never leaves the phone."),
+            button("Notification access settings") { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            curationState,
+            curationTrace)
+
+        val canRestore = DndRules.canRestore(Build.VERSION.SDK_INT)
+        val dndTexts = dndTexts(canRestore)
+        val dndParts = mutableListOf<View>(note(dndTexts[0]))
+        if (canRestore) {
+            keepDndBox = CheckBox(this).apply {
+                text = dndTexts[1]
+                isChecked = graph.curation.keepDndOn
+                setOnCheckedChangeListener { _, on ->
+                    graph.curation.keepDndOn = on
+                    refresh()
+                }
+            }
+            dndParts += keepDndBox
+        }
+        dndParts += note(dndTexts.last())
+        dndParts += button("Do Not Disturb settings") { openSettings(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) }
+        optionalRow("12. Curation: Do Not Disturb is on", { graph.phone.dndNow() == true }, *dndParts.toTypedArray())
+
         finishButton = button("Finish setup") {
             graph.prefs.setupDone = true
             LocationService.send(this, LocationService.ACTION_START)
@@ -151,6 +203,13 @@ class SetupActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        handler.removeCallbacks(curationTick)
+        handler.postDelayed(curationTick, CURATION_REFRESH_MS)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(curationTick)
+        super.onPause()
     }
 
     private fun locationOk() = graph.status.locationUsable()
@@ -197,9 +256,32 @@ class SetupActivity : ComponentActivity() {
     }
 
     private fun refresh() {
-        for ((label, ok) in rows) label.text = (if (ok()) "[OK] " else "[  ] ") + label.tag
-        if (::finishButton.isInitialized) finishButton.isEnabled = rows.all { it.second() }
+        for ((label, ok) in rows) if (label !in optional) show(label, ok())
+        if (::finishButton.isInitialized) {
+            finishButton.isEnabled = canFinish(rows.map { (label, ok) -> (label in optional) to (label in optional || ok()) })
+        }
+        refreshCuration()
     }
+
+    /** The curation rows and what belongs to them. Cheap, since it runs every second: no row of tracking is read. */
+    private fun refreshCuration() {
+        for ((label, ok) in rows) if (label in optional) show(label, ok())
+        if (::curationState.isInitialized) {
+            curationState.setIfChanged(curationText(graph.phone.listenerConnected(), graph.curation.rules))
+            curationTrace.setIfChanged(traceText(graph.curation.answeredWallMs, graph.curation.problem, ::time))
+        }
+        // Ticked only with Do Not Disturb set and on, so the tick is never what first switches it on.
+        if (::keepDndBox.isInitialized) keepDndBox.isEnabled = keepDndBox.isChecked || graph.phone.dndNow() == true
+    }
+
+    private fun show(label: TextView, done: Boolean) = label.setIfChanged((if (done) "[OK] " else "[  ] ") + label.tag)
+
+    /** Setting a text lays the screen out again, so an unchanged one is left alone. */
+    private fun TextView.setIfChanged(next: String) {
+        if (text.toString() != next) text = next
+    }
+
+    private fun time(wallMs: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(wallMs))
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
@@ -212,6 +294,11 @@ class SetupActivity : ComponentActivity() {
         list.addView(label)
         parts.forEach { list.addView(it) }
         rows += label to ok
+    }
+
+    private fun optionalRow(title: String, ok: () -> Boolean, vararg parts: View) {
+        row(title, ok, *parts)
+        optional += rows.last().first
     }
 
     private fun title(text: String) = list.addView(TextView(this).apply { this.text = text; textSize = 20f })
@@ -230,9 +317,43 @@ class SetupActivity : ComponentActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    private companion object {
+    companion object {
+        const val CURATION_REFRESH_MS = 1_000L
+
+        /** Finish needs every row done except the optional ones. Each pair: optional, done. */
+        fun canFinish(rows: List<Pair<Boolean, Boolean>>): Boolean = rows.all { (optional, done) -> optional || done }
+
+        /**
+         * Row 12's texts: the note, then the box (only where the app can switch Do Not Disturb back
+         * on, [DndRules.canRestore]), then what the admin needs to know about it.
+         */
+        fun dndTexts(canRestore: Boolean): List<String> =
+            listOf("Optional; it does not block Finish. Set it by hand, with its exceptions. This app tells the admins when it finds it off.") +
+                if (canRestore) {
+                    listOf(
+                        "Keep it on: switch it back on whenever it is off",
+                        "Tick the box once Do Not Disturb is set the way it should stay. To leave it off for a while, untick the box first.",
+                    )
+                } else {
+                    listOf("On Android 15 and later an app cannot switch it back on, so this app only tells the admins.")
+                }
+
+        /** What the admin can check on the visit: is the listener running, and what did the server last say. */
+        fun curationText(connected: Boolean, rules: ClearingRules): String =
+            "Listener ${if (connected) "running" else "not running"}. " +
+                "Clearing ${if (rules.clearing) "on" else "off"}. " +
+                "Marks received: ${rules.marks.size}."
+
+        /**
+         * What the admin cannot see anywhere else on the phone: whether the server answers the
+         * curation reports, and the last thing about curation that did not work, with its time.
+         */
+        fun traceText(answeredWallMs: Long?, problem: CurationProblem?, time: (Long) -> String): String =
+            (answeredWallMs?.let { "Last answer from the server: ${time(it)}." } ?: "No answer from the server since the app started.") +
+                (problem?.let { " Last problem: ${it.what} (${time(it.wallMs)})." } ?: " No problem noted.")
+
         /** Written for her phone: OnePlus 9 Pro, OxygenOS 14, menus in Spanish. See docs/device-notes.md. */
-        const val ONEPLUS_STEPS =
+        private const val ONEPLUS_STEPS =
             "a) Settings > Battery > More settings: switch OFF \"Sleep standby optimisation\" " +
                 "(in Spanish: Ajustes > Batería > Más ajustes > \"Optimización en reposo\"). " +
                 "Without this the phone drops its internet from about midnight to 6:00.\n" +

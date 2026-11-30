@@ -369,4 +369,150 @@ class UploaderTest {
         val longestCycle = Config.CYCLE_NEW_REQUEST_MS + Config.REQUEST_MAX_MS
         assertTrue(Config.UPLOAD_WAKE_LOCK_MS >= Config.FIX_TIMEOUT_MS + 2 * longestCycle)
     }
+
+    // Curation (docs/curation/contract.md)
+
+    private val curation = FakeCuration()
+    private val withCuration = Uploader(queue, transport, env, counters, mode, clocks, scope.backgroundScope, curation)
+    private fun okWithCuration(body: String, curationJson: String) =
+        HttpReply(200, okBody(accepted = idsIn(body, "fixes")).dropLast(1) + ""","curation":$curationJson}""")
+    private fun hasCuration(i: Int) = parse(transport.requests[i]).containsKey("curation")
+
+    @Test
+    fun aHeartbeatCarriesTheCurationBlockAndTheAnswerIsHandedOver() = scope.runTest {
+        transport.replyWith { okWithCuration(it, """{"clearing":true,"marks":{"com.example.chat":"may_notify"}}""") }
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertEquals("true", parse(transport.requests.single())["curation"]!!.jsonObject["dnd_on"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf(curation.block to CurationAnswerDto(true, mapOf("com.example.chat" to "may_notify"))),
+            curation.answers,
+        )
+    }
+
+    @Test
+    fun anAnswerWithoutCurationIsHandedOverAsNone() = scope.runTest {
+        withCuration.run()
+        assertEquals(listOf<Pair<CurationDto, CurationAnswerDto?>>(curation.block to null), curation.answers)
+    }
+
+    @Test
+    fun onlyTheFirstBacklogRequestOfACycleCarriesTheBlock() = scope.runTest {
+        repeat(250) { queue.addFix(testFix("f%03d".format(it), now - 1000 + it)) }
+        withCuration.run()
+        assertEquals(2, transport.requests.size)
+        assertTrue(hasCuration(0))
+        assertFalse(hasCuration(1))
+        assertEquals(1, curation.asked)
+    }
+
+    @Test
+    fun theSosRequestNeverCarriesCurationAndIsAnsweredBeforeCurationIsAsked() = scope.runTest {
+        queue.addFix(testFix("f1", now - 10))
+        queue.addEvent(QueuedEvent("e1", now - 5))
+        var requestsWhenAsked = -1
+        curation.beforeBlock = { requestsWhenAsked = transport.requests.size }
+        withCuration.run()
+        assertFalse(hasCuration(0))
+        assertEquals(listOf("e1"), idsIn(transport.requests[0], "events"))
+        assertTrue(hasCuration(1))
+        assertEquals(1, requestsWhenAsked)
+    }
+
+    @Test
+    fun anSosWithNothingElseToSendAsksForNoCuration() = scope.runTest {
+        queue.addEvent(QueuedEvent("e1", now - 5))
+        withCuration.run()
+        assertEquals(1, transport.requests.size)
+        assertEquals(0, curation.asked)
+    }
+
+    @Test
+    fun aBlockThatCannotBeBuiltCostsNothing() = scope.runTest {
+        curation.failing = IllegalStateException("no package manager")
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertFalse(hasCuration(0))
+        assertTrue(queue.oldestFixes(10).isEmpty())
+        assertTrue(curation.answers.isEmpty())
+        // Its kind only: the message may hold something read from the phone.
+        assertEquals(listOf("report not built: IllegalStateException"), curation.problems)
+    }
+
+    @Test
+    fun aProblemThatCannotBeNotedCostsNothingEither() = scope.runTest {
+        curation.failing = IllegalStateException("no package manager")
+        curation.failingProblem = IllegalStateException("disk full")
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(queue.oldestFixes(10).isEmpty())
+    }
+
+    @Test
+    fun aCycleWithoutACurationProblemNotesNone() = scope.runTest {
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(curation.problems.isEmpty())
+    }
+
+    @Test
+    fun aBlockThatTakesTooLongIsLeftOut() = scope.runTest {
+        curation.beforeBlock = { kotlinx.coroutines.delay(Config.CURATION_BLOCK_MS + 1) }
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertFalse(hasCuration(0))
+        assertTrue(queue.oldestFixes(10).isEmpty())
+        assertEquals(listOf("report not built in time"), curation.problems)
+    }
+
+    @Test
+    fun anAnswerThatCannotBeAppliedCostsNothing() = scope.runTest {
+        curation.failingAnswer = IllegalStateException("disk full")
+        queue.addFix(testFix("f1", now))
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(queue.oldestFixes(10).isEmpty())
+        assertEquals(now, counters.lastOkWallMs)
+        assertEquals(listOf("answer not applied: IllegalStateException"), curation.problems)
+    }
+
+    @Test
+    fun aFlawedCurationAnswerStillAppliesTheRestOfTheAnswer() = scope.runTest {
+        queue.addFix(testFix("f1", now))
+        transport.replyWith { okWithCuration(it, """{"clearing":"yes"}""") }
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(queue.oldestFixes(10).isEmpty())
+        assertEquals(listOf<Pair<CurationDto, CurationAnswerDto?>>(curation.block to null), curation.answers)
+    }
+
+    @Test
+    fun aRequestRefusedWithItsBlockGoesAgainWithoutItBeforeTheFixesAreGivenUp() = scope.runTest {
+        queue.addFix(testFix("f1", now))
+        transport.reply(400)
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertEquals(2, transport.requests.size)
+        assertTrue(hasCuration(0))
+        assertFalse(hasCuration(1))
+        assertEquals(listOf("f1"), idsIn(transport.requests[1], "fixes"))
+        assertTrue(queue.oldestFixes(10).isEmpty())
+        assertEquals(0, counters.rejectedCount)
+        assertTrue(curation.answers.isEmpty()) // the answer is to the request that carried no block
+    }
+
+    @Test
+    fun aBatchRefusedWithAndWithoutItsBlockIsDroppedAndCountedAsBefore() = scope.runTest {
+        queue.addFix(testFix("f1", now))
+        transport.reply(400)
+        transport.reply(400)
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertTrue(queue.oldestFixes(10).isEmpty())
+        assertEquals(1, counters.rejectedCount)
+    }
+
+    @Test
+    fun aHeartbeatRefusedWithItsBlockGoesAgainWithoutIt() = scope.runTest {
+        transport.reply(400)
+        assertEquals(CycleResult.DONE, withCuration.run())
+        assertEquals(2, transport.requests.size)
+        assertFalse(hasCuration(1))
+        assertEquals(now, counters.lastOkWallMs)
+    }
 }

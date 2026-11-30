@@ -37,4 +37,25 @@ object Config {
     const val FIX_RETENTION_MS = 30 * 24 * HOUR_MS
 
     const val ADMIN_HOLD_MS = 5_000L
+
+    // Curation (docs/curation/contract.md).
+    /** The installed apps are looked at no more often than this, unless an app has just been installed. */
+    const val APPS_CHECK_MS = 15 * MINUTE_MS
+    /** A list of apps whose request never came back goes again with the next check-in, this many times. */
+    const val APPS_QUICK_RETRIES = 3
+    /** An unchanged list of apps is sent again after this: the contract asks for one a day. */
+    const val APPS_RESEND_MS = 20 * HOUR_MS
+    /** The server ignores a longer list (`MAX_APPS` in `_shared/constants.ts`). */
+    const val MAX_APPS = 2000
+    /** Access granted but the listener not bound: said to be unknown for this long, then reported as lost. */
+    const val LISTENER_GRACE_MS = 10 * MINUTE_MS
+    /** Between asking for Do Not Disturb back and reading whether it came back. */
+    const val DND_SETTLE_MS = 500L
+    /** Reading the names of the apps for a list may take this long. The rest go without a name. */
+    const val LABELS_BUDGET_MS = 2_000L
+    /**
+     * The check-in waits this long for the curation block, then goes without it. It bounds the
+     * waiting only: the reads inside cannot be interrupted, which is why [LABELS_BUDGET_MS] exists.
+     */
+    const val CURATION_BLOCK_MS = 5_000L
 }

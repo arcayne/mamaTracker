@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -15,6 +16,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Curation: the list of installed apps (docs/curation/contract.md). Without this Android
+         hands over a short list, and adding it later would announce every app as a stray.
+         The app is installed by hand, so the store's policy on this permission does not apply. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:name=".App"
@@ -23,6 +28,18 @@
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
         <service android:name=".LocationService" android:exported="false" android:foregroundServiceType="location" />
+
+        <!-- Curation. The label is what the phone's notification-access list shows: the app's name,
+             so no new text appears anywhere. Only the system can bind it. -->
+        <service
+            android:name=".CurationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

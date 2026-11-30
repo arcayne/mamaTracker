@@ -12,8 +12,13 @@ import kotlinx.coroutines.launch
 /** An exception in a background job is logged, never allowed to end the process. */
 val logErrors = CoroutineExceptionHandler { _, e -> Log.e("mamatracker", "background job failed", e) }
 
-class App : Application() {
-    lateinit var graph: Graph
+/** Whatever holds the object graph: [App] on the phone, a plain application in a test. */
+interface GraphHost {
+    val graph: Graph
+}
+
+class App : Application(), GraphHost {
+    override lateinit var graph: Graph
         private set
 
     /** Lives as long as the process. For short work started outside a service or a screen, and the upload cycles. */
@@ -28,6 +33,6 @@ class App : Application() {
     }
 
     companion object {
-        fun graph(context: Context): Graph = (context.applicationContext as App).graph
+        fun graph(context: Context): Graph = (context.applicationContext as GraphHost).graph
     }
 }

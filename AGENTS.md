@@ -50,7 +50,7 @@ A check enforces part of this. `scripts/check-public.sh` refuses machine paths, 
 | --- | --- |
 | `android/app/src/main/java/dev/mamatracker/app/core/` | Pure Kotlin logic, tested on the JVM: mode rules, queue, uploader, tick, wire format. Most changes belong here. |
 | `android/app/src/main/java/dev/mamatracker/app/platform/` | Android pieces: preferences, Keystore token store, HTTP, fused location, alarms. |
-| `android/app/src/main/java/dev/mamatracker/app/` | Service, receivers, worker, object graph. `ui/` holds the two activities. |
+| `android/app/src/main/java/dev/mamatracker/app/` | Service, receivers, worker, notification listener, object graph. `ui/` holds the two activities. |
 | `supabase/migrations/` | Schema, access rules, SQL functions, cron. |
 | `supabase/functions/` | `ingest`, `set-mode`, `watchdog`, shared code in `_shared/`, tests in `tests/`. |
 | `dashboard/src/` | The admins' web page. |
