@@ -21,12 +21,13 @@ const LIST: AppsData = {
 function show(
   state: Partial<CurationState> | null = {},
   overrides: Partial<Api> = {},
+  curationFailed = false,
 ) {
   const api = fakeApi({ apps: vi.fn(async () => LIST), ...overrides });
   const onClearingChanged = vi.fn();
   const page = (s: Partial<CurationState> | null) => (
     <Apps api={api} deviceId="d1" curation={s === null ? null : curation(s)} now={NOW}
-      onClearingChanged={onClearingChanged} />
+      curationFailed={curationFailed} onClearingChanged={onClearingChanged} />
   );
   const { rerender } = render(page(state));
   /** Shows the same tab again with another curation state, as a poll would. */
@@ -216,7 +217,14 @@ test("before the phone has sent a list it says so", async () => {
 
 test("without the curation state it says that curation cannot be shown", () => {
   show(null);
-  expect(screen.getByText(/Curation cannot be shown/)).toBeInTheDocument();
+  expect(screen.getByText(/The backend may not have its curation update yet/)).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBe(null);
+});
+
+test("a curation read that failed in passing does not blame the backend's version", () => {
+  show(null, {}, true);
+  expect(screen.getByText(/Curation could not be read just now/)).toBeInTheDocument();
+  expect(screen.queryByText(/curation update/)).toBe(null);
   expect(screen.queryByRole("button")).toBe(null);
 });
 

@@ -48,9 +48,19 @@ export function must<T>(res: { data: T | null; error: Failed | null }): T {
   return res.data as T;
 }
 
-/** The value of a read the page can do without, or null when that read failed. */
-export function orNull<T>(res: { data: T | null; error: unknown }): T | null {
-  return res.error ? null : res.data;
+/** Postgres's code for a column that does not exist: the mark of a backend one update behind. */
+const NO_SUCH_COLUMN = "42703";
+
+/**
+ * What a read the page can do without gave. `value` is null when there is none. `failed` tells
+ * the two reasons apart: false when the backend does not have the columns, which stays so until
+ * it is updated; true for any other failure, which may be gone at the next read.
+ */
+export function optionalRead<T>(
+  res: { data: T | null; error: Failed | null },
+): { value: T | null; failed: boolean } {
+  if (!res.error) return { value: res.data, failed: false };
+  return { value: null, failed: res.error.code !== NO_SUCH_COLUMN };
 }
 
 /** The text to show for a refused change: by the database's error code, else `fallback`. */
@@ -64,9 +74,6 @@ export function refusal(
 
 type Rows<T> = { data: T[] | null; error: Failed | null };
 type CountRow = { package: string; count: number };
-/** Postgres's code for a column that does not exist: the mark of a backend one update behind. */
-const NO_SUCH_COLUMN = "42703";
-
 /** Reads a whole result that may be longer than one response, page by page. */
 async function allPages<T>(page: (from: number, to: number) => PromiseLike<Rows<T>>): Promise<T[]> {
   const all: T[] = [];
@@ -147,7 +154,7 @@ export function createApi(client: SupabaseClient): Api {
       if (device === null) {
         return {
           device: null, fix: null, openAlerts: [], telegramBroken: broken, watchdogLastOk: lastOk,
-          curation: null,
+          curation: null, curationFailed: false,
         };
       }
       const [fix, openAlerts, curation] = await Promise.all([
@@ -157,14 +164,16 @@ export function createApi(client: SupabaseClient): Api {
           .is("resolved_at", null).order("opened_at", { ascending: false }),
         client.from("devices").select(CURATION_COLUMNS).eq("id", device.id).maybeSingle(),
       ]);
+      // Not `must`: without these columns the rest of the page still has to load.
+      const read = optionalRead(curation);
       return {
         device,
         fix: must(fix) as Fix | null,
         openAlerts: must(openAlerts) as Alert[],
         telegramBroken: broken,
         watchdogLastOk: lastOk,
-        // Not `must`: without these columns the rest of the page still has to load.
-        curation: orNull(curation) as CurationState | null,
+        curation: read.value as CurationState | null,
+        curationFailed: read.failed,
       };
     },
 
@@ -189,7 +198,7 @@ export function createApi(client: SupabaseClient): Api {
         return await read(ALERT_LOG_COLUMNS);
       } catch (e) {
         // A backend without the curation update has no `subject` column. The log must still
-        // load there, without the app names. Like `orNull` in `home()`, this is the page doing
+        // load there, without the app names. Like `optionalRead` in `home()`, this is the page doing
         // without what an older backend lacks; any other failure is a failure.
         if ((e as { code?: string }).code !== NO_SUCH_COLUMN) throw e;
         return await read(ALERT_COLUMNS);

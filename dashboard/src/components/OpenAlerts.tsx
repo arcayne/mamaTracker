@@ -42,7 +42,7 @@ export function OpenAlerts({ api, alerts, now, onChanged }: Props) {
           <li key={a.id} className={a.kind === "sos" ? "sos" : undefined}>
             <strong>{alertLabel(a.kind)}</strong>{" "}
             <span>{ageText(a.opened_at, now)}, {localDateTime(a.opened_at)}</span>
-            {/* A curation alert is not about where the phone is, though its row holds a position. */}
+            {/* A curation alert is not about where the phone is, though an older row may hold a position. */}
             {a.lat !== null && a.lon !== null && !isCurationKind(a.kind) && (
               <a href={mapLink(a.lat, a.lon)} target="_blank" rel="noreferrer">
                 Position from {ageText(a.position_time ?? a.opened_at, now)}

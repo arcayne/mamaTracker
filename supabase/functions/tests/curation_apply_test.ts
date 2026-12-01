@@ -108,6 +108,27 @@ it("an app missing from a snapshot and back with the same install time was only 
   assertEquals(await strays(id), [GAME]);
 });
 
+it("an install time that differs only in the fraction of a second is the same install", async () => {
+  // One build of the phone's app may send milliseconds and the next whole seconds.
+  const id = await withBaseline();
+  const second = "2026-11-09T12:30:07";
+  await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: `${second}.250Z` })) });
+  const whole = await apply(id, at(2 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: `${second}Z` })),
+  });
+  assertEquals(whole.notification_ids, []);
+  const fraction = await apply(id, at(3 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: `${second}.900Z` })),
+  });
+  assertEquals(fraction.notification_ids, []);
+  assertEquals(await announced(id), [GAME]);
+  // A whole second later is another install.
+  const later = await apply(id, at(4 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: "2026-11-09T12:30:08Z" })),
+  });
+  assertEquals(later.notification_ids.length, 1);
+});
+
 it("a stray removed and installed again the same day is announced again", async () => {
   const id = await withBaseline();
   await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })) });

@@ -96,6 +96,11 @@ export interface HomeData {
   watchdogLastOk: string | null;
   /** null when there is no device, or when the curation columns could not be read. */
   curation: CurationState | null;
+  /**
+   * The curation columns could not be read this time, for a reason that says nothing about
+   * the backend (a timeout, the network). False when the backend simply does not have them.
+   */
+  curationFailed: boolean;
 }
 
 export interface SetModeResult {

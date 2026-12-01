@@ -1,13 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { expect, test } from "vitest";
-import { createApi, orNull, refusal } from "./api";
+import { createApi, optionalRead, refusal } from "./api";
 
-test("orNull gives the value of a read that worked and null for one that failed", () => {
-  expect(orNull({ data: { clearing: true }, error: null })).toEqual({ clearing: true });
-  expect(orNull({ data: null, error: null })).toBe(null);
+test("optionalRead tells a backend that lacks the columns from a read that failed in passing", () => {
+  expect(optionalRead({ data: { clearing: true }, error: null }))
+    .toEqual({ value: { clearing: true }, failed: false });
+  expect(optionalRead({ data: null, error: null })).toEqual({ value: null, failed: false });
   // A backend without the curation update refuses the columns: the page must do without them.
-  expect(orNull({ data: null, error: { message: "column devices.clearing does not exist" } }))
-    .toBe(null);
+  const missing = { message: "column devices.clearing does not exist", code: "42703" };
+  expect(optionalRead({ data: null, error: missing })).toEqual({ value: null, failed: false });
+  // Anything else says nothing about the backend: the read may work the next time.
+  expect(optionalRead({ data: null, error: { message: "offline" } }))
+    .toEqual({ value: null, failed: true });
+  expect(optionalRead({ data: null, error: { message: "timeout", code: "57014" } }))
+    .toEqual({ value: null, failed: true });
 });
 
 test("refusal words a refused change by its error code", () => {
@@ -60,4 +66,33 @@ test("any other failure of the alerts log is a failure, with no second read", as
   const { api, asked } = alertsClient(() => ({ data: null, error: { message: "offline" } }));
   await expect(api.alerts("d1")).rejects.toThrow("offline");
   expect(asked.length).toBe(1);
+});
+
+/** A client that answers every read from `answer`, given the table and the columns asked for. */
+function readClient(answer: (table: string, columns: string) => unknown) {
+  const from = (table: string) => ({
+    select: (columns: string) => {
+      const result = Promise.resolve(answer(table, columns));
+      // Every filter gives the same query back; awaiting it gives the answer.
+      const query: unknown = new Proxy({}, {
+        get: (_target, key) => (key === "then" ? result.then.bind(result) : () => query),
+      });
+      return query;
+    },
+  });
+  return createApi({ from } as unknown as SupabaseClient);
+}
+
+test("home says whether the curation read failed in passing or the backend lacks curation", async () => {
+  const home = (error: { message: string; code?: string }) =>
+    readClient((table, columns) => {
+      if (table === "devices" && columns.includes("clearing")) return { data: null, error };
+      if (table === "devices") return { data: { id: "d1" }, error: null };
+      if (table === "alerts") return { data: [], error: null };
+      return { data: null, error: null, count: 0 };
+    }).home(0);
+  expect(await home({ message: "offline" }))
+    .toMatchObject({ device: { id: "d1" }, curation: null, curationFailed: true });
+  expect(await home({ message: "column devices.clearing does not exist", code: "42703" }))
+    .toMatchObject({ device: { id: "d1" }, curation: null, curationFailed: false });
 });

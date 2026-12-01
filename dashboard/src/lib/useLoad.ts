@@ -7,7 +7,11 @@ export interface Loaded<T> {
   error: string | null;
   /** Loads again. */
   reload(): void;
-  /** Changes the loaded value in place, to show what the server has just confirmed. */
+  /**
+   * Changes the loaded value in place, to show what the server has just confirmed. A change made
+   * while a load is under way is applied to what that load brings as well: the load may have
+   * read the server before the change. So `change` must be safe to apply twice.
+   */
   update(change: (current: T) => T): void;
 }
 
@@ -29,6 +33,8 @@ export function useLoad<T>(
   const [attempt, setAttempt] = useState(0);
   /** What the last load was for, to tell a refresh (same `deps`, same attempt) from a new load. */
   const loadedFor = useRef<unknown[] | null>(null);
+  /** The changes made since the load now under way began, or null when none is under way. */
+  const sinceLoadBegan = useRef<((current: T) => T)[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -39,9 +45,23 @@ export function useLoad<T>(
     loadedFor.current = wanted;
     if (!refresh) setData(null);
     setError(null);
+    // A new list for every load: a change made for an earlier load is not this one's.
+    const changes: ((current: T) => T)[] = [];
+    sinceLoadBegan.current = changes;
+    const done = () => {
+      if (sinceLoadBegan.current === changes) sinceLoadBegan.current = null;
+    };
     load().then(
-      (value) => { if (alive) setData(value); },
-      () => { if (alive) setError(failure); },
+      (value) => {
+        if (!alive) return;
+        setData(changes.reduce((current, change) => change(current), value));
+        done();
+      },
+      () => {
+        if (!alive) return;
+        setError(failure);
+        done();
+      },
     );
     return () => { alive = false; };
     // `load` is a new function on every render; `deps` say when its result would differ.
@@ -51,6 +71,9 @@ export function useLoad<T>(
     data,
     error,
     reload: () => setAttempt((n) => n + 1),
-    update: (change) => setData((d) => (d === null ? d : change(d))),
+    update: (change) => {
+      sinceLoadBegan.current?.push(change);
+      setData((d) => (d === null ? d : change(d)));
+    },
   };
 }

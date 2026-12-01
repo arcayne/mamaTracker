@@ -24,11 +24,11 @@ A full check-in (one that has a `status` object) may carry one more top-level fi
 
 | Field | Rule |
 |---|---|
-| `apps` | A **full** snapshot of the apps the phone reports, or absent when nothing changed. It must include Seguiment's own package; a snapshot without it is ignored. At most 2000 apps. One app with a bad package name or a `system` that is not a boolean makes the server ignore the whole snapshot. |
+| `apps` | A **full** snapshot of the apps the phone reports, or absent when nothing changed: no app has come or gone and no install time is different. It must include Seguiment's own package; a snapshot without it is ignored. At most 2000 apps. One app with a bad package name or a `system` that is not a boolean makes the server ignore the whole snapshot. |
 | `apps[].package` | Letters, digits, `_` and `.`, starting with a letter, at most 255 characters. |
 | `apps[].label` | The app's name on the phone. The server keeps the first 100 characters and repairs what it cannot store. Blank or missing becomes the package. |
 | `apps[].system` | `true` for an app that came with the phone. Such an app is never a stray. |
-| `apps[].installed_at` | The time the app was first installed, as the system reports it (it does not change when the app is updated). ISO 8601 with a zone and seconds, or `null`. The server uses it to tell a new install from an update, so send it whenever the system gives it, and send the same value every time. A `null` keeps the time the server already has. |
+| `apps[].installed_at` | The time the app was first installed, as the system reports it (it does not change when the app is updated). ISO 8601 with a zone and seconds, or `null`. The server uses it to tell a new install from an update, so send it whenever the system gives it, and send the same value every time. The server compares it to the whole second, so a fraction of a second may be there or not. A `null` keeps the time the server already has. |
 | `notification_counts` | Running totals: for each app and each of the phone's local days, how many notifications it has posted so far that day. Resend today's and yesterday's totals with every block; the server keeps the larger value. A flawed row is dropped alone. Days more than 40 back or 2 ahead are dropped. A count may be at most 1,000,000, and only the first 5000 rows of a request are read. |
 | `dnd_on` | `true`, `false`, or `null` when unknown. Send `false` when it is off and stays off: the phone was not asked to switch it back on, could not, or tried and failed. |
 | `notification_access` | `true`, `false`, or `null` when unknown. |
@@ -87,13 +87,13 @@ How to read them:
 - An installed app that came with the phone (`system` true) with no mark is **left alone**.
 - `apps_at` null means the phone has sent no snapshot yet. `curation_at` is the last time any block was stored.
 - `dnd_on` and `notification_access` are null until the phone reports them.
-- `alerts.kind` has three new values, and each needs a label. `notification_access_lost` and `dnd_off` behave like the v1 condition kinds: open until the state is good again. A `stray` row is always closed, so it shows in the alerts log and never among the open alerts. **Which apps are strays now is read from `apps`, not from `alerts`.**
+- `alerts.kind` has three new values, and each needs a label. `notification_access_lost` and `dnd_off` behave like the v1 condition kinds: open until the state is good again; their rows hold no position and no battery level. A `stray` row is always closed, so it shows in the alerts log and never among the open alerts. **Which apps are strays now is read from `apps`, not from `alerts`.**
 
 ### What it may call (admins only)
 
 | Function | Arguments | Returns |
 |---|---|---|
-| `set_app_mark` | `p_device_id`, `p_package`, `p_mark` (`"may_notify"`, `"silent"` or `null`) | `true`, or `false` if the phone never reported that app. Error `22023` for an unknown mark, and for a change that would leave no app that someone installed marked "may notify" while clearing is on. |
+| `set_app_mark` | `p_device_id`, `p_package`, `p_mark` (`"may_notify"`, `"silent"` or `null`) | `true`, or `false` if the phone never reported that app. Error `22023` for an unknown mark, for Seguiment's own package, which cannot be marked, and for a change that would leave no app that someone installed marked "may notify" while clearing is on. |
 | `set_clearing` | `p_device_id`, `p_on` | `true`, or `false` for an unknown device. Error `22023` when switching on while no app that someone installed is marked "may notify". Seguiment itself and apps that came with the phone do not count. |
 
 Both answer error `42501` to anyone who is not an admin.

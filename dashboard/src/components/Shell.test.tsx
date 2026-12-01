@@ -130,3 +130,29 @@ test("the Apps tab loads the phone's apps and shows a clearing change at once", 
   expect(await screen.findByText(/Clearing is on/)).toBeInTheDocument();
   expect(api.setClearing).toHaveBeenCalledWith("d1", true);
 });
+
+test("a poll whose curation read failed keeps the Apps tab and the curation warning", async () => {
+  vi.useFakeTimers();
+  // The phone checked in long after its last curation block: the "gone quiet" warning shows.
+  const quiet = curation({ curation_at: new Date(Date.now() - 5 * 3_600_000).toISOString() });
+  const fresh = { last_ingest_at: new Date().toISOString() };
+  const api = fakeApi({
+    home: vi.fn()
+      .mockResolvedValueOnce(home({ device: device(fresh), curation: quiet, watchdogLastOk: new Date().toISOString() }))
+      .mockResolvedValue(home({
+        device: device(fresh), curation: null, curationFailed: true,
+        watchdogLastOk: new Date().toISOString(),
+      })),
+  });
+  render(<Shell api={api} />);
+  await settle();
+  fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
+  await settle();
+  expect(screen.getByText(/Clearing is off/)).toBeInTheDocument();
+  expect(screen.getByText(/stopped reporting on its apps/)).toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(api.home).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/Clearing is off/)).toBeInTheDocument();
+  expect(screen.getByText(/stopped reporting on its apps/)).toBeInTheDocument();
+  expect(screen.queryByText(/Curation c(an|ould )not be/)).toBe(null);
+});

@@ -4,7 +4,7 @@ import {
   signIn,
 } from "./helpers.ts";
 import {
-  announced, app, apply, at, GAME, getApps, SELF, snapshot, strays,
+  announced, app, apply, at, GAME, getApps, SELF, setMark, snapshot, strays,
 } from "./curation_helpers.ts";
 
 const ADMIN_EMAIL = "admin1@test.local";
@@ -121,7 +121,8 @@ it("marking Seguiment itself or an app that came with the phone does not unlock 
   });
   const { client } = await signIn(ADMIN_EMAIL);
   const on = { p_device_id: deviceId, p_on: true };
-  must(await client.rpc("set_app_mark", mark(deviceId, SELF, "may_notify")));
+  // Seguiment's own row cannot be marked through `set_app_mark`, so the mark is written directly.
+  await setMark(deviceId, SELF, "may_notify");
   must(await client.rpc("set_app_mark", mark(deviceId, "com.android.calendar", "may_notify")));
   // Neither is at risk from clearing, so neither shows that her own apps have been marked.
   assertEquals((await client.rpc("set_clearing", on)).error?.code, "22023");
@@ -130,6 +131,25 @@ it("marking Seguiment itself or an app that came with the phone does not unlock 
   // And they do not count as "another app that may notify" when the last real one is changed.
   const res = await client.rpc("set_app_mark", mark(deviceId, "com.whatsapp", "silent"));
   assertEquals(res.error?.code, "22023");
+});
+
+it("Seguiment itself cannot be marked: the phone is always told that it may notify", async () => {
+  const { deviceId } = await arrange();
+  const { client } = await signIn(ADMIN_EMAIL);
+  for (const m of ["silent", "may_notify", null]) {
+    const res = await client.rpc("set_app_mark", mark(deviceId, SELF, m));
+    assertEquals(res.error?.code, "22023", String(m));
+  }
+  assertEquals((await getApps(deviceId)).find((a) => a.package === SELF)!.mark, null);
+  assertEquals((await apply(deviceId, at(2 * HOUR))).marks[SELF], "may_notify");
+});
+
+it("the refusal to switch clearing on says which apps count", async () => {
+  const { deviceId } = await arrange();
+  const { client } = await signIn(ADMIN_EMAIL);
+  const res = await client.rpc("set_clearing", { p_device_id: deviceId, p_on: true });
+  assertEquals(res.error?.code, "22023");
+  assert(res.error!.message.includes("that someone installed"), res.error!.message);
 });
 
 it("set_app_mark refuses to take away the last may-notify mark while clearing is on", async () => {

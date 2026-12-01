@@ -90,6 +90,12 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    constraints {
+        // Play services ask for Fragment 1.1.0. The permission request in SetupActivity uses the
+        // Activity Result API, which needs Fragment 1.3.0 or later beside it: an older
+        // FragmentActivity mishandles the request codes that API uses.
+        implementation("androidx.fragment:fragment:1.8.5")
+    }
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

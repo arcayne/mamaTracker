@@ -10,6 +10,8 @@ interface Props {
   deviceId: string;
   /** null when the curation columns could not be read. */
   curation: CurationState | null;
+  /** That read failed in passing; false when the backend does not have curation at all. */
+  curationFailed: boolean;
   now: number;
   /** Called with the new state once the server has changed the clearing switch. */
   onClearingChanged(on: boolean): void;
@@ -104,7 +106,7 @@ function AppList({ groups, counts, disabled, failure, onMark }: ListProps) {
 }
 
 /** The Apps tab (docs/curation/contract.md, section 3). */
-export function Apps({ api, deviceId, curation, now, onClearingChanged }: Props) {
+export function Apps({ api, deviceId, curation, curationFailed, now, onClearingChanged }: Props) {
   // The list is refreshed whenever the phone has sent a new one. `apps_at` comes with every
   // poll, so without this the header would say "Received just now" above an old list. It is a
   // refresh, not a new load: the phone may send a list with every check-in, and the list on
@@ -155,8 +157,10 @@ export function Apps({ api, deviceId, curation, now, onClearingChanged }: Props)
   if (curation === null) {
     return (
       <p className="card">
-        Curation cannot be shown. The backend may not have its curation update yet
-        (docs/deployment/backend.md, section 11).
+        {curationFailed
+          ? "Curation could not be read just now. The page tries again by itself."
+          : "Curation cannot be shown. The backend may not have its curation update yet " +
+            "(docs/deployment/backend.md, section 11)."}
       </p>
     );
   }

@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { alert, app, at, curation, device, NOW } from "../test/fakes";
+import { alert, app, at, curation, device, home, NOW } from "../test/fakes";
 import {
   alertLabel, appListGap, applyModeResult, curationQuiet, groupApps, isCurationKind, isLive,
-  isStray, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
+  isStray, keepCuration, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
 } from "./state";
 import { DAY, HOUR, MIN } from "./time";
 
@@ -161,4 +161,25 @@ test("apps fall into strays, her apps and those that came with the phone, noisie
   expect(names(groups.strays)).toEqual(["Quiz", "Candy Game", "Atlas"]);
   expect(names(groups.hers)).toEqual(["WhatsApp", "Cards", "Seguiment"]);
   expect(names(groups.system)).toEqual(["Store", "Clock"]);
+});
+
+test("a curation read that failed in passing keeps the curation state already on screen", () => {
+  const shown = home({ curation: curation({ clearing: true }) });
+  const failed = home({ curation: null, curationFailed: true, telegramBroken: true });
+  // The rest of the load is taken as it came; only the curation part is kept.
+  expect(keepCuration(failed, shown))
+    .toEqual({ ...failed, curation: curation({ clearing: true }) });
+  // Nothing on screen yet, or another device's state: there is nothing to keep.
+  expect(keepCuration(failed, null).curation).toBe(null);
+  expect(keepCuration(failed, home({ device: device({ id: "d2" }) })).curation).toBe(null);
+  expect(keepCuration(home({ device: null, curation: null, curationFailed: true }), shown).curation)
+    .toBe(null);
+});
+
+test("a curation read that worked, or a backend without curation, replaces what was on screen", () => {
+  const shown = home({ curation: curation({ clearing: true }) });
+  const fresh = home({ curation: curation({ clearing: false }) });
+  expect(keepCuration(fresh, shown)).toBe(fresh);
+  const without = home({ curation: null });
+  expect(keepCuration(without, shown)).toBe(without);
 });
