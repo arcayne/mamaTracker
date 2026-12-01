@@ -2,7 +2,7 @@ import {
   APPS_STALE_MS, CURATION_QUIET_MS, POLL_LIVE_MS, POLL_NORMAL_MS, SELF_PACKAGE, WATCHDOG_STALE_MS,
 } from "./config";
 import type {
-  Alert, AlertKind, AppRow, AppsData, CurationState, Device, SetModeResult,
+  Alert, AlertKind, AppRow, AppsData, CurationState, Device, HomeData, SetModeResult,
 } from "./types";
 
 type LiveFields = Pick<Device, "mode" | "live_until">;
@@ -144,4 +144,15 @@ export function groupApps({ apps, counts }: AppsData): AppGroups {
     hers: sorted.filter((a) => !a.system && !isStray(a)),
     system: sorted.filter((a) => a.system),
   };
+}
+
+/**
+ * What to show after a load. A load whose curation read failed in passing keeps the curation
+ * state that is on screen for the same device, so one slow answer does not empty the Apps tab
+ * and hide the curation warnings until the next poll. Everything else is taken as it came.
+ */
+export function keepCuration(loaded: HomeData, shown: HomeData | null): HomeData {
+  if (!loaded.curationFailed) return loaded;
+  const same = loaded.device !== null && shown?.device?.id === loaded.device.id;
+  return { ...loaded, curation: same ? shown.curation : null };
 }

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { POLL_NORMAL_MS } from "../lib/config";
-import { applyModeResult, pollIntervalMs } from "../lib/state";
-import type { Api, SetModeResult } from "../lib/types";
+import { applyModeResult, keepCuration, pollIntervalMs } from "../lib/state";
+import type { Api, HomeData, SetModeResult } from "../lib/types";
 import { useNow } from "../lib/useNow";
 import { usePolling } from "../lib/usePolling";
 import { AlertsLog } from "./AlertsLog";
@@ -17,9 +17,16 @@ export function Shell({ api }: { api: Api }) {
   const now = useNow();
   const [tab, setTab] = useState<Tab>("Home");
   const [intervalMs, setIntervalMs] = useState(POLL_NORMAL_MS);
-  const load = useCallback(() => api.home(Date.now()), [api]);
+  /** What is on screen, for the load that has to keep part of it. */
+  const shown = useRef<HomeData | null>(null);
+  const load = useCallback(
+    async () => keepCuration(await api.home(Date.now()), shown.current), [api],
+  );
   // The polling goes on under every tab, so the warnings are always current.
   const { data, error, loadedAt, refresh, mutate } = usePolling(load, intervalMs);
+  useEffect(() => {
+    shown.current = data;
+  }, [data]);
 
   // A mode change is shown from the server's own answer, then confirmed by a load.
   const onModeChanged = (result: SetModeResult) =>
@@ -58,7 +65,7 @@ export function Shell({ api }: { api: Api }) {
           (deviceId === null ? noDevice : <History api={api} deviceId={deviceId} now={now} />)}
         {tab === "Apps" && (deviceId === null ? noDevice : (
           <Apps api={api} deviceId={deviceId} curation={data?.curation ?? null} now={now}
-            onClearingChanged={onClearingChanged} />
+            curationFailed={data?.curationFailed ?? false} onClearingChanged={onClearingChanged} />
         ))}
         {tab === "Alerts" && (deviceId === null ? noDevice : <AlertsLog api={api} deviceId={deviceId} />)}
       </main>

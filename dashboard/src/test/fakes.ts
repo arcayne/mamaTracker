@@ -55,7 +55,7 @@ export function app(overrides: Partial<AppRow> = {}): AppRow {
 export function home(overrides: Partial<HomeData> = {}): HomeData {
   return {
     device: device(), fix: fix(), openAlerts: [], telegramBroken: false,
-    watchdogLastOk: at(-2 * MIN), curation: curation(), ...overrides,
+    watchdogLastOk: at(-2 * MIN), curation: curation(), curationFailed: false, ...overrides,
   };
 }
 

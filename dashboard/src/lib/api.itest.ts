@@ -101,6 +101,7 @@ test("home on an empty database", async () => {
   expect(await api.isAdmin()).toBe(true);
   expect(await api.home(NOW)).toEqual({
     device: null, fix: null, openAlerts: [], telegramBroken: false, watchdogLastOk: null,
+    curationFailed: false,
     curation: null,
   });
 });
