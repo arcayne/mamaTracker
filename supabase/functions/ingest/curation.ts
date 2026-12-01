@@ -1,3 +1,4 @@
+import { CURATION_NOTIFY_BUDGET_MS } from "../_shared/constants.ts";
 import { parseCuration } from "../_shared/curation.ts";
 import type { Deps } from "../_shared/deps.ts";
 import { deliverAll } from "../_shared/notify.ts";
@@ -12,6 +13,15 @@ export interface CurationOut {
 /** What the SQL function `curation_apply` returns. */
 interface ApplyResult extends CurationOut {
   notification_ids: string[];
+}
+
+/**
+ * How long curation may spend sending its messages: its own budget, cut to what is left of the
+ * request's one deadline, since the phone stops waiting after 30 seconds. Zero or less means
+ * that nothing is sent now. Both times are `performance.now()` values.
+ */
+export function curationSendBudget(deadlineMs: number, nowMs: number): number {
+  return Math.min(CURATION_NOTIFY_BUDGET_MS, deadlineMs - nowMs);
 }
 
 /**

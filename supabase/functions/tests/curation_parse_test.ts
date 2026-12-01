@@ -82,6 +82,10 @@ Deno.test("a label is repaired, never a reason to refuse the snapshot", () => {
   assertEquals(label(5), GAME);
   assertEquals(label(null), GAME);
   assertEquals(label("x".repeat(150)), "x".repeat(100));
+  // Only the start of a label is looked at, and the cut still counts characters, not halves.
+  assertEquals(label("\u{1F600}".repeat(150)), "\u{1F600}".repeat(100));
+  assertEquals(label("\u0000".repeat(50) + "y".repeat(500_000)), "y".repeat(100));
+  assertEquals(label("z".repeat(399) + "\u{1F600}".repeat(10)), "z".repeat(100));
   assertEquals(label("A\u0000B"), "AB");
   // A lone half of a pair, which the database would refuse, becomes the replacement character.
   assertEquals(label("A\ud83dB"), "A\ufffdB");

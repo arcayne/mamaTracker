@@ -31,6 +31,11 @@ const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_PACKAGE = 255;
 const MAX_LABEL = 100;
+/**
+ * How much of a label is looked at, in UTF-16 units. A character takes two at most, so this
+ * holds MAX_LABEL of them with room for what is dropped; the rest of a huge label is never read.
+ */
+const LABEL_PREFIX = 4 * MAX_LABEL;
 const MAX_COUNT = 1_000_000;
 const DAY_MS = 86_400_000;
 /** How far back and how far ahead a count's day may lie. The day is the phone's local date. */
@@ -50,7 +55,8 @@ function asBoolean(v: unknown): boolean | null {
  */
 function cleanLabel(v: unknown, fallback: string): string {
   if (typeof v !== "string") return fallback;
-  const label = [...v.toWellFormed().replaceAll("\u0000", "")].slice(0, MAX_LABEL).join("");
+  const start = v.slice(0, LABEL_PREFIX).toWellFormed().replaceAll("\u0000", "");
+  const label = [...start].slice(0, MAX_LABEL).join("");
   return label.trim() === "" ? fallback : label;
 }
 

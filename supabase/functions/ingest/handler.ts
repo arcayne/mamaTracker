@@ -1,12 +1,10 @@
-import {
-  CURATION_NOTIFY_BUDGET_MS, NOTIFY_BUDGET_MS, SOS_SEND_ATTEMPTS,
-} from "../_shared/constants.ts";
+import { NOTIFY_BUDGET_MS, SOS_SEND_ATTEMPTS } from "../_shared/constants.ts";
 import type { Deps } from "../_shared/deps.ts";
 import { json } from "../_shared/http.ts";
 import { deliverAll } from "../_shared/notify.ts";
 import { normalizeToken, sha256Hex } from "../_shared/token.ts";
 import { parseRequest, type ParsedRequest } from "../_shared/validate.ts";
-import { applyCuration } from "./curation.ts";
+import { applyCuration, curationSendBudget } from "./curation.ts";
 
 /** What the SQL function `ingest_apply` returns. */
 interface ApplyResult {
@@ -99,9 +97,7 @@ export async function handleIngest(req: Request, deps: Deps): Promise<Response> 
   // when this one carries an SOS, came in the minimal form, or needed the SOS-alone retry.
   const curation = fixesStored && request.events.length === 0 && request.status !== null
     ? await applyCuration(
-      deps, deviceId, now, raw,
-      // Sending shares the request's one deadline: the phone stops waiting after 30 seconds.
-      Math.min(CURATION_NOTIFY_BUDGET_MS, notifyDeadline - performance.now()),
+      deps, deviceId, now, raw, curationSendBudget(notifyDeadline, performance.now()),
     )
     : null;
 

@@ -1,7 +1,8 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { admin, breakRpc, getDevice, HOUR, it, must, setDevice } from "./helpers.ts";
 import { arrange, body, fix, post, sos, statusOk } from "./ingest_helpers.ts";
-import { applyCuration } from "../ingest/curation.ts";
+import { CURATION_NOTIFY_BUDGET_MS } from "../_shared/constants.ts";
+import { applyCuration, curationSendBudget } from "../ingest/curation.ts";
 import {
   announced, app, curation, GAME, getApps, SELF, setMark, snapshot,
 } from "./curation_helpers.ts";
@@ -139,6 +140,17 @@ it("the tracking messages are out before curation is stored", async () => {
   }));
   assertEquals(sentBefore, [1]);
   assert(h.net.telegramTexts()[0].startsWith("⚠️ location switched off: Mum's phone"));
+});
+
+Deno.test("curation sends within its own budget and never past the request's deadline", () => {
+  const now = 50_000;
+  // Plenty of the request's time left: curation's own budget is the limit.
+  assertEquals(curationSendBudget(now + 15_000, now), CURATION_NOTIFY_BUDGET_MS);
+  // Less left than that: what is left.
+  assertEquals(curationSendBudget(now + 3_000, now), 3_000);
+  // None left, or the deadline has passed: nothing is sent now.
+  assertEquals(curationSendBudget(now, now), 0);
+  assert(curationSendBudget(now - 2_000, now) < 0);
 });
 
 it("with no time left in the request, a curation message waits for the watchdog", async () => {

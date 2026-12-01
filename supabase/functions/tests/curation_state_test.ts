@@ -1,5 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { admin, getAlerts, getDevice, HOUR, it, must, openKinds, setDevice } from "./helpers.ts";
+import {
+  admin, getAlerts, getDevice, HOUR, insertFix, it, must, openKinds, setDevice,
+} from "./helpers.ts";
 import { apply, at, freshDevice, GAME, SELF, setMark, snapshot } from "./curation_helpers.ts";
 
 
@@ -59,6 +61,18 @@ for (
     assertEquals(Date.parse((await getDevice(id))[c.seen]), Date.parse(at(HOUR)));
   });
 }
+
+it("a curation alert keeps no copy of the phone's last position", async () => {
+  const id = await freshDevice();
+  await insertFix(id, at(-HOUR));
+  await apply(id, at(), { dnd_on: true, notification_access: true });
+  await apply(id, at(HOUR), { dnd_on: false, notification_access: false });
+  const alerts = await getAlerts(id);
+  assertEquals(alerts.map((a) => a.kind).sort(), ["dnd_off", "notification_access_lost"]);
+  for (const a of alerts) {
+    assertEquals([a.lat, a.lon, a.accuracy_m, a.position_time], [null, null, null, null], a.kind);
+  }
+});
 
 it("a state the phone does not report keeps its stored value and judges nothing", async () => {
   const id = await freshDevice();
