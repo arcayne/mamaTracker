@@ -52,7 +52,7 @@ android {
         applicationId = "dev.mamatracker.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         versionName = "1.1.0"
         buildConfigField("String", "INGEST_URL", "\"${if (ingestUrlProblem == null) ingestUrl else ""}\"")
     }
