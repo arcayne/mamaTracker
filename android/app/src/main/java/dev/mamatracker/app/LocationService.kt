@@ -276,7 +276,7 @@ class LocationService : Service() {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
         }
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(R.drawable.ic_stat_seguiment)
             .setContentTitle(getString(R.string.notification_text))
             .setOngoing(true)
             .setContentIntent(open)
