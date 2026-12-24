@@ -248,8 +248,8 @@ async function addApps(): Promise<string> {
     await service.from("apps").insert([
       appRow(deviceId, SELF_PACKAGE, { label: "Seguiment" }),
       appRow(deviceId, "com.whatsapp", { label: "WhatsApp", mark: "may_notify" }),
-      appRow(deviceId, "com.example.cards", { label: "Cards", mark: "silent" }),
-      appRow(deviceId, "com.example.game", { label: "Candy Game" }),
+      appRow(deviceId, "com.example.cards", { label: "Cards", mark: "silent", installer: "" }),
+      appRow(deviceId, "com.example.game", { label: "Candy Game", installer: "com.android.vending" }),
       appRow(deviceId, "com.example.gone", { label: "Gone", removed_at: at(-HOUR) }),
       appRow(deviceId, "com.vendor.store", { label: "Store", system: true }),
     ]).select("package"),
@@ -297,6 +297,8 @@ test("apps lists what is on the phone with each app's notifications of the last 
   ]);
   const game = apps.find((a) => a.package === "com.example.game")!;
   expect([game.label, game.system, game.mark]).toEqual(["Candy Game", false, null]);
+  // An admin can read where each app came from: a package, none on record, or not reported.
+  expect(apps.map((a) => a.installer)).toEqual(["", "com.android.vending", null, null, null]);
   expect(counts).toEqual({ "com.example.game": 7, "com.whatsapp": 9 });
 });
 

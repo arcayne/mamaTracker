@@ -138,7 +138,7 @@ class TickRunner(
             // Read once: the fix and the next alarm go by the same reading.
             val level = env.batteryPct()
             val charging = env.charging()
-            band = batteryBand(level, charging)
+            band = batteryBand(level)
             val made = factory.make(sample, level, charging, reportedMode(mode.effective(), env.serviceRunning()))
             // A fix the queue refuses (a full disk) is lost, and counts as no fix; the status still goes.
             fix = made?.takeIf { attempt { queue.addFix(it) } != null }
@@ -149,7 +149,7 @@ class TickRunner(
             // before its reading takes one here.
             try {
                 val usable = runCatching { env.locationUsable() }.getOrDefault(false)
-                val used = band ?: bandOrNormal { batteryBand(env.batteryPct(), env.charging()) }
+                val used = band ?: bandOrNormal { batteryBand(env.batteryPct()) }
                 env.armAlarm(schedule.nextDelayMs(fix?.fresh == true, usable, used))
             } finally {
                 busy.set(false)

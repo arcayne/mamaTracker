@@ -179,6 +179,58 @@ class CurationReporterTest {
         assertFalse(AppListRules.sendable("a".repeat(AppListRules.MAX_PACKAGE + 1)))
     }
 
+    @Test
+    fun theInstallerIsItsNameOrEmptyForNoneAndNotReportedWhenItCannotBeSaid() {
+        assertEquals("com.android.vending", AppListRules.installer { "com.android.vending" })
+        assertEquals("", AppListRules.installer { null })
+        assertNull(AppListRules.installer { throw IllegalArgumentException("the app has just gone") })
+        assertNull(AppListRules.installer { "not a package name" })
+        assertNull(AppListRules.installer { "a".repeat(AppListRules.MAX_PACKAGE + 1) })
+    }
+
+    @Test
+    fun theInstallerGoesWithEachAppAsThePhoneReadIt() = runTest {
+        env.apps = env.apps + InstalledApp("com.example.game", false, 1L, "com.android.vending") +
+            InstalledApp("com.example.tool", false, 1L, "")
+        val apps = reporter.block().apps!!.associateBy { it.pkg }
+        assertEquals("com.android.vending", apps["com.example.game"]!!.installer)
+        assertEquals("", apps["com.example.tool"]!!.installer)
+        assertNull(apps["com.example.chat"]!!.installer) // not read, so not reported
+    }
+
+    @Test
+    fun aChangedInstallerSendsTheListAndTheSameListTwiceSendsNothing() = runTest {
+        checkIn()
+        env.apps = env.apps.map { if (it.pkg == "com.example.chat") it.copy(installer = "com.android.vending") else it }
+        clocks.advance(Config.APPS_CHECK_MS)
+        assertEquals("com.android.vending", checkIn().apps!!.single { it.pkg == "com.example.chat" }.installer)
+        clocks.advance(Config.APPS_CHECK_MS)
+        assertNull(checkIn().apps)
+        assertNull(checkIn(reporter()).apps) // nor after a restart: what is stored matches what is read
+    }
+
+    @Test
+    fun anInstallerTheServerWouldNotTakeNeverHoldsTheListBack() = runTest {
+        // The phone's own reading never gives such a name (the test above). If one came through
+        // all the same, the list must still go: the server reads it as "not reported".
+        env.apps = env.apps + InstalledApp("com.example.game", false, 1L, "odd name")
+        assertEquals(4, reporter.block().apps!!.size)
+        assertNull(reporter.problem)
+    }
+
+    @Test
+    fun theFirstLookAfterAnUpdateFromABuildWithoutInstallersSendsTheListOnce() = runTest {
+        // What the build before this one stored for the same apps: no installer in the fingerprint.
+        val old = env.apps.sortedBy { it.pkg }
+            .joinToString("\n") { "${it.pkg}|${it.system}|${it.installedAtMs?.let(IsoTime::format)}" }
+        store.put("apps_fingerprint", java.security.MessageDigest.getInstance("SHA-256").digest(old.toByteArray())
+            .joinToString("") { "%02x".format(it) })
+        store.put("apps_sent_at", clocks.wallMs().toString())
+        assertEquals(3, checkIn().apps!!.size)
+        clocks.advance(Config.APPS_CHECK_MS)
+        assertNull(checkIn().apps)
+    }
+
     /** The server's own file, so that a change to its rule cannot pass unnoticed here. */
     @Test
     fun thePackageRuleIsWrittenTheSameInTheServersFile() {

@@ -4,10 +4,12 @@
 -- `ingest` and `watchdog` are deployed before it is applied, because the ones of before cannot
 -- word a `battery_low` message (docs/deployment/backend.md, section 12).
 
--- A reading at this level or below is very low, unless the phone is charging.
+-- A reading at this level or below is very low when the phone says that it is not charging.
+-- When it says that it is charging, such a reading counts for nothing.
 create function public.cfg_battery_low_pct() returns int
   language sql immutable as $$ select 10 $$;
--- A reading at this level or above is clear. So is any reading while the phone is charging.
+-- A reading at this level or above is clear. So is one above the low mark while the phone says
+-- that it is charging.
 create function public.cfg_battery_clear_pct() returns int
   language sql immutable as $$ select 15 $$;
 -- A very low reading confirms a run of them that began this long ago: not sooner, because two
@@ -147,7 +149,12 @@ begin
     v_low_open := exists (
       select 1 from public.alerts a
        where a.device_id = p_device_id and a.kind = 'battery_low' and a.resolved_at is null);
-    if p_charging or p_battery_pct >= public.cfg_battery_clear_pct() then
+    --
+    -- "Charging" counts only together with a level above the low mark. At that mark or below it
+    -- neither clears nor confirms: the phone says "charging" the moment a charger makes contact,
+    -- also one that loses it again or is too weak to hold the level (low-battery design 2).
+    if p_battery_pct >= public.cfg_battery_clear_pct()
+       or (p_charging and p_battery_pct > public.cfg_battery_low_pct()) then
       -- Clear. When the phone is also back from a silence, that message says enough. v_recovered
       -- stays as it is: only the three recoveries above restart the stale-location clock.
       update public.devices set battery_low_since = null where id = p_device_id;

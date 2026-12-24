@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { alert, app, at, curation, device, home, NOW } from "../test/fakes";
 import {
-  alertLabel, appListGap, applyModeResult, curationQuiet, groupApps, isCurationKind, isLive,
-  isStray, keepCuration, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
+  alertLabel, appListGap, applyModeResult, curationQuiet, groupApps, installerText, isCurationKind,
+  isLive, isStray, keepCuration, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
 } from "./state";
 import { DAY, HOUR, MIN } from "./time";
 
@@ -183,4 +183,16 @@ test("a curation read that worked, or a backend without curation, replaces what 
   expect(keepCuration(fresh, shown)).toBe(fresh);
   const without = home({ curation: null });
   expect(keepCuration(without, shown)).toBe(without);
+});
+
+test("where an app came from, in the words of the Apps tab", () => {
+  expect(installerText("com.android.vending")).toBe("Installer: Play Store");
+  expect(installerText("com.google.android.packageinstaller")).toBe("Installer: Android's own, from a file");
+  expect(installerText("com.android.packageinstaller")).toBe("Installer: Android's own, from a file");
+  expect(installerText("com.example.store")).toBe("Installer: com.example.store");
+  // The empty string is the phone saying that Android names no installer.
+  expect(installerText("")).toBe("No installer on record");
+  // Not reported by the phone, or a backend that does not have the column: nothing is said.
+  expect(installerText(null)).toBeNull();
+  expect(installerText(undefined)).toBeNull();
 });

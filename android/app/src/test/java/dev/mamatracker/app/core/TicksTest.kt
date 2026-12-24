@@ -269,16 +269,34 @@ class TicksTest {
     }
 
     @Test
-    fun aVeryLowBatteryBringsOneReCheckThenATickEveryFifteenMinutesUntilItCharges() = runTest {
+    fun aVeryLowBatteryBringsOneReCheckThenATickEveryFifteenMinutesUntilTheLevelIsBack() = runTest {
         env.level = { 10 }
         repeat(3) { runner.tick() }
-        env.onCharge = true
+        env.onCharge = true // a charger that only makes contact reads the same: the hour must not come back on its word
+        runner.tick()
+        env.level = { 21 }
         runner.tick()
         assertEquals(
-            listOf(Config.RECHECK_DELAY_MS, Config.LOW_INTERVAL_MS, Config.LOW_INTERVAL_MS, Config.NORMAL_INTERVAL_MS),
+            listOf(
+                Config.RECHECK_DELAY_MS, Config.LOW_INTERVAL_MS, Config.LOW_INTERVAL_MS, Config.LOW_INTERVAL_MS,
+                Config.NORMAL_INTERVAL_MS,
+            ),
             env.armed,
         )
-        assertEquals(4, uploads) // the re-check is an ordinary tick
+        assertEquals(5, uploads) // the re-check is an ordinary tick
+    }
+
+    @Test
+    fun theLowPaceGoesByTheLevelWhateverThePhoneSaysAboutCharging() = runTest {
+        env.level = { 15 }
+        env.usable = false // no retry, so the 15 minutes can only come from the battery
+        loc.current = sample(ageMs = 0)
+        for (onCharge in listOf(true, null)) {
+            env.onCharge = onCharge
+            assertTrue(runner.tick())
+        }
+        assertEquals(listOf(Config.LOW_INTERVAL_MS, Config.LOW_INTERVAL_MS), env.armed)
+        assertEquals(true, queue.fixes.values.first().charging) // the fix still says what the phone says
     }
 
     @Test

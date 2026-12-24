@@ -65,11 +65,15 @@ async function judge(
 
 type Kind = "very low" | "clear" | "between" | "unknown";
 
-/** The first table of section 6.3, cell by cell: level, then charging true, false, not known. */
+/**
+ * The first table of section 6.3, cell by cell: level, then charging true, false, not known.
+ * At 10% or less a reading that says charging counts like one that does not say: a charger that
+ * only makes contact, or is too weak to hold the level, reads the same as one that works.
+ */
 const READINGS: [level: number | null, charging: Kind, not: Kind, notKnown: Kind][] = [
-  [null, "clear", "unknown", "unknown"],
-  [0, "clear", "very low", "unknown"],
-  [10, "clear", "very low", "unknown"],
+  [null, "unknown", "unknown", "unknown"],
+  [0, "unknown", "very low", "unknown"],
+  [10, "unknown", "very low", "unknown"],
   [11, "clear", "between", "between"],
   [14, "clear", "between", "between"],
   [15, "clear", "clear", "clear"],
@@ -189,7 +193,7 @@ for (const row of ROWS) {
 
 // --- One reading after another ---
 
-it("a second very low reading sends one message, and going on charge sends one more", async () => {
+it("a second very low reading sends one message, and charging above 10% sends one more", async () => {
   const { h, deviceId } = await arrange();
   await report(h, 10, false);
   assertEquals([await since(deviceId), await openKinds(deviceId)], [h.clock.ms, []]);
@@ -217,8 +221,13 @@ it("a second very low reading sends one message, and going on charge sends one m
   await report(h, 6, false);
   assertEquals(h.net.telegram().length, 1);
 
+  // On the charger, by the phone's word. At 10% or less that closes nothing.
   h.clock.advance(15 * MIN);
   await report(h, 6, true);
+  assertEquals([await openKinds(deviceId), h.net.telegram().length], [["battery_low"], 1]);
+
+  h.clock.advance(15 * MIN);
+  await report(h, 12, true);
   const [resolved, ...rest] = await getAlerts(deviceId);
   assertEquals(rest, []);
   assertEquals([ms(resolved.resolved_at), resolved.resolved_by], [h.clock.ms, null]);
@@ -226,11 +235,39 @@ it("a second very low reading sends one message, and going on charge sends one m
   assertEquals(await since(deviceId), null);
   assertEquals(h.net.telegramTexts().slice(1), [[
     "✅ battery on charge or recovered: Mum's phone",
-    "Resolved at 13:35 on 9 Nov. The problem began at 13:05 on 9 Nov.",
+    "Resolved at 13:50 on 9 Nov. The problem began at 13:05 on 9 Nov.",
     "Last position: https://www.google.com/maps?q=41.40000,2.20000",
-    "Position from: 31 min ago (±12 m)",
-    "Battery: 6%, charging",
+    "Position from: 46 min ago (±12 m)",
+    "Battery: 12%, charging",
   ].join("\n")]);
+});
+
+it("on charge at 10% or less: a run is neither confirmed nor broken, and an open alert stays", async () => {
+  const { h, deviceId } = await arrange();
+  await report(h, 9, false);
+  const began = h.clock.ms;
+  for (const level of [9, 10, null]) {
+    h.clock.advance(5 * MIN);
+    await report(h, level, true);
+    assertEquals([await since(deviceId), await getAlerts(deviceId)], [began, []], `${level}`);
+  }
+  // Off the charger again and still very low: the second reading, 20 minutes after the first.
+  h.clock.advance(5 * MIN);
+  await report(h, 8, false);
+  assertEquals(await openKinds(deviceId), ["battery_low"]);
+  // A gauge often lifts a point when a charger makes contact: 9 and 10 are above the alert's 8.
+  for (const level of [8, 9, 10, null]) {
+    h.clock.advance(15 * MIN);
+    await report(h, level, true);
+    assertEquals(await openKinds(deviceId), ["battery_low"], `${level}`);
+  }
+  assertEquals(h.net.telegram().length, 1);
+  h.clock.advance(15 * MIN);
+  await report(h, 11, true);
+  assertEquals(await openKinds(deviceId), []);
+  assertEquals(firstLines(h), [
+    "🪫 battery low: Mum's phone", "✅ battery on charge or recovered: Mum's phone",
+  ]);
 });
 
 it("one wrong reading sends nothing, whether the next one is clear or in between", async () => {
@@ -306,7 +343,7 @@ it("no message of its own when the same request ends a silence, whose message sa
   h.clock.advance(3 * HOUR);
   await openAlert(h, deviceId, "silent");
   h.clock.advance(HOUR);
-  await report(h, 5, true);
+  await report(h, 12, true);
   const alerts = await getAlerts(deviceId);
   assertEquals(alerts.map((a) => [a.kind, ms(a.resolved_at), phases(a)]), [
     ["battery_low", h.clock.ms, ["opened"]],
@@ -314,7 +351,23 @@ it("no message of its own when the same request ends a silence, whose message sa
   ]);
   const texts = h.net.telegramTexts();
   assertEquals(firstLines(h), ["✅ phone back in contact: Mum's phone"]);
-  assert(texts[0].endsWith("\nBattery: 5%, charging"));
+  assert(texts[0].endsWith("\nBattery: 12%, charging"));
+});
+
+it("back from a silence on charge at 10% or less: battery_low stays open, its message comes later", async () => {
+  const { h, deviceId } = await arrange();
+  await openAlert(h, deviceId, "battery_low");
+  h.clock.advance(3 * HOUR);
+  await openAlert(h, deviceId, "silent");
+  h.clock.advance(HOUR);
+  await report(h, 5, true);
+  assertEquals(await openKinds(deviceId), ["battery_low"]);
+  assertEquals(firstLines(h), ["✅ phone back in contact: Mum's phone"]);
+  assert(h.net.telegramTexts()[0].endsWith("\nBattery: 5%, charging"));
+  h.clock.advance(15 * MIN);
+  await report(h, 20, true);
+  assertEquals(await openKinds(deviceId), []);
+  assertEquals(firstLines(h).slice(1), ["✅ battery on charge or recovered: Mum's phone"]);
 });
 
 it("any other recovery in the same request does not hide the battery's", async () => {
@@ -323,7 +376,7 @@ it("any other recovery in the same request does not hide the battery's", async (
     await openAlert(h, deviceId, kind);
   }
   h.clock.advance(HOUR);
-  await report(h, 5, true);
+  await report(h, 12, true);
   assertEquals(await openKinds(deviceId), []);
   assertEquals(firstLines(h), [
     "✅ location switched back on: Mum's phone",
@@ -339,7 +392,7 @@ it("a battery recovery does not restart the location clock", async () => {
   h.clock.advance(5 * MIN);
   await report(h, 9, false);
   h.clock.advance(HOUR);
-  await report(h, 9, true);
+  await report(h, 12, true);
   assertEquals(h.net.telegram().length, 2);
   assertEquals(ms((await getDevice(deviceId)).location_expected_since), firstContact);
 });
@@ -363,7 +416,7 @@ it("a silence leaves battery_low alone, and a phone back still very low opens no
   ]);
   // Its own recovery follows when a clear reading arrives.
   h.clock.advance(MIN);
-  await report(h, 4, true);
+  await report(h, 12, true);
   assertEquals(await openKinds(deviceId), []);
   assertEquals(firstLines(h).slice(2), ["✅ battery on charge or recovered: Mum's phone"]);
 });
@@ -400,7 +453,7 @@ it("two very low readings at the same moment open one alert and send one message
   assertEquals(h.net.telegram().length, 1);
   // And the other way: four clear readings close it once.
   h.clock.advance(5 * MIN);
-  await Promise.all([1, 2, 3, 4].map(() => report(h, 9, true)));
+  await Promise.all([1, 2, 3, 4].map(() => report(h, 12, true)));
   assertEquals((await getAlerts(deviceId)).length, 1);
   assertEquals(h.net.telegram().length, 2);
 });

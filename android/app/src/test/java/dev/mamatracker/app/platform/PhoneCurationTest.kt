@@ -107,6 +107,26 @@ class PhoneCurationTest {
     }
 
     @Test
+    fun theInstallerOfRecordIsReportedByItsPackageName() {
+        install("com.example.game")
+        shadowOf(context.packageManager).setInstallSourceInfo("com.example.game", "com.example.browser", "com.android.vending")
+        assertEquals("com.android.vending", phone.installed().single { it.pkg == "com.example.game" }.installer)
+    }
+
+    @Test
+    fun anAppWithNoInstallerOnRecordSaysSoWithAnEmptyName() {
+        install("com.example.game")
+        shadowOf(context.packageManager).setInstallSourceInfo("com.example.game", null, null)
+        assertEquals("", phone.installed().single { it.pkg == "com.example.game" }.installer)
+    }
+
+    @Test
+    fun anAppWhoseInstallRecordCannotBeReadStaysInTheListWithoutOne() {
+        install("com.example.game") // the test library throws for an app with no record set
+        assertNull(phone.installed().single { it.pkg == "com.example.game" }.installer)
+    }
+
+    @Test
     fun theLabelIsTheAppsNameAndNoneForAnUnknownApp() {
         install("com.example.chat", label = "Chat")
         assertEquals("Chat", phone.label("com.example.chat"))

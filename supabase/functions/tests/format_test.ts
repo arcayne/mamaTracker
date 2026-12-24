@@ -247,6 +247,57 @@ Deno.test("a stray message names the app and carries no position or battery", ()
   ].join("\n"));
 });
 
+Deno.test("a stray message says where the app came from, between the app and what to do", () => {
+  const second = (installer: string) =>
+    formatMessage(
+      ctx({
+        kind: "stray", subject: "com.example.game", subject_label: "Candy Game",
+        subject_installer: installer,
+      }),
+      NOW,
+    ).split("\n");
+  const play = second("com.android.vending");
+  assertEquals(play, [
+    "📦 new app installed: Mum's phone",
+    "Candy Game (com.example.game) appeared on the phone at 12:40 on 9 Nov.",
+    "Installed through the Play Store.",
+    "It is not one of her apps. Mark it or remove it.",
+  ]);
+  assertEquals(second("com.example.store")[2], "Installed by com.example.store, not through the Play Store.");
+  for (const system of ["com.google.android.packageinstaller", "com.android.packageinstaller"]) {
+    assertEquals(second(system)[2], "Installed from a file on the phone, not through the Play Store.");
+  }
+  assertEquals(second("")[2], "No installer on record, as when an app is put there by cable.");
+  for (const installer of ["com.example.store", "com.android.packageinstaller", ""]) {
+    assertEquals(second(installer).length, 4);
+    assertEquals(second(installer)[3], "It is not one of her apps. Mark it or remove it.");
+  }
+});
+
+Deno.test("a stray message with no installer reported reads as it always did", () => {
+  const before = formatMessage(
+    ctx({ kind: "stray", subject: "com.example.game", subject_label: "Candy Game" }),
+    NOW,
+  );
+  // null: the phone did not report one. Left out: the database does not have the column yet.
+  for (const installer of [null, undefined]) {
+    const text = formatMessage(
+      ctx({
+        kind: "stray", subject: "com.example.game", subject_label: "Candy Game",
+        subject_installer: installer,
+      }),
+      NOW,
+    );
+    assertEquals(text, before);
+    assertEquals(text.split("\n").length, 3);
+  }
+});
+
+Deno.test("no other kind of message ever carries an installer line", () => {
+  const text = formatMessage(ctx({ kind: "silent", subject_installer: "com.android.vending" }), NOW);
+  assert(!text.includes("Play Store"));
+});
+
 Deno.test("a stray message falls back to the package when there is no separate label", () => {
   for (const label of [null, "com.example.game"]) {
     const text = formatMessage(

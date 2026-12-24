@@ -15,7 +15,7 @@ Today the position is taken once an hour, so it can be an hour old when the phon
 
 Success means:
 
-1. While the battery reads low and the phone is not charging, a position is recorded every 15 minutes.
+1. While the battery reads low, a position is recorded every 15 minutes.
 2. The admins get one Telegram message when the battery reads very low and the phone is not charging, early enough to phone her.
 3. When the phone switches off in an orderly way, the admins are told within minutes, not after two hours.
 4. A phone that stops without warning is handled exactly as today.
@@ -28,24 +28,24 @@ These hold for every part of the design.
 - **Tracking comes first.** Nothing here may put tracking or the SOS at risk. An SOS still goes first in every request that can carry one. Live mode and the SOS hold keep their own timing.
 - **Her screen is unchanged.** No new text, notification or permission prompt. One effect may be visible: switching the phone off can take a few seconds longer (section 5.4).
 - **The battery figure is a rough guide.** No rule relies on the level alone to make silence visible: the `silent` alert stays as it is. A reading that is wrongly low costs a few positions and at most one pair of messages. A reading that is wrongly high falls back to today's behaviour.
-- **The charging state is late.** Stock Android 14 reports a phone as charging at once only at 90% or more. Below that it does so only after the level has risen, and then after a further delay of up to 15 minutes. A phone that has just been put on its charger can therefore still read as not charging. The cost is the same as for a wrong level: at most one unneeded pair of messages, and an alert that closes a little late. The message says what the phone reports, not what is true of the charger.
+- **The charging state is the battery's own.** The app takes "charging" from the battery's status, which changes the moment a charger is connected or taken away. Charging and full count as charging; discharging, and on a charger but taking no charge, count as not charging. It does not ask Android whether the phone "is charging": stock Android 14 answers yes at once only at 90% or more, and below that only after the level has risen and then after a further delay of up to 15 minutes, so a phone just put on its charger would still open a "battery low" alert. Only when the battery's status says nothing does the app fall back to that answer. The owner asked for this on 2026-12-24, so that "battery low" cannot open on the charger. A reading that says charging therefore never opens the alert or counts towards it. It decides nothing more than that, because the battery says "charging" the moment a charger makes contact, also one that loses contact again or is too weak to hold the level. So the pace of the positions goes by the level alone (section 5.1), and a reading that says charging closes the alert only at a level above 10% (section 6.3). Both rules come from a code review of the first version, in which one reading on the charger ended the low state: the alert closed with its message and the next position was an hour away. The owner asked on 2026-12-24 for that to be fixed. The 10% mark was chosen in making the fix, because a gauge can lift a point when a charger makes contact. One price is left, and it was known when the owner asked: on a charger too weak to hold the level, no "battery low" opens while the level falls. The 15-minute positions go on there, an alert that is already open stays open, and stages 3 and 4 do not depend on the charging state. The message says what the phone reports, not what is true of the charger.
 - **A missing value is never read as anything.** Each rule acts only on the values that are present in a request. A missing level is not "low" and not "fine".
-- **Few messages.** A run-down that ends on charge sends two messages. One that ends with the phone off sends three, or four when the phone comes back still very low (section 7).
+- **Few messages.** A run-down that ends on charge sends two messages. One that ends with the phone off sends three, or four when the phone comes back at 10% or less (section 7).
 - **Level-triggered, with one exception.** Like every condition alert (v1 6.2), `battery_low` is derived from the status in each check-in, never from a one-off message. The switch-off announcement is by its nature a one-off message. If it is lost, the `silent` alert covers the case as today.
 
 ## 3. Defaults
 
 | Setting | Value | Kept in |
 |---|---|---|
-| Low cadence starts | level 20% or less, not charging | app |
+| Low cadence starts | level 20% or less, on a charger or not | app |
 | Low-cadence interval | 15 minutes | app |
 | Overdue tick while the band is low | more than 20 minutes since the last tick | app |
-| Re-check starts | level 10% or less, not charging | app |
+| Re-check starts | level 10% or less | app |
 | Re-check delay | 5 minutes, once until the band has been normal again | app |
 | Switch-off marker lifetime | 2 minutes | app |
 | Time allowed for the announcement | 5 seconds in all, at most 1 of them for the location | app |
 | Battery-low alert opens | level 10% or less, not charging, at two readings in a row that are 2 to 90 minutes apart | backend |
-| Battery-low alert closes | charging, or level 15% or more | backend |
+| Battery-low alert closes | level 15% or more, or charging at a level above 10% | backend |
 | Silent threshold after a switch-off announcement | 5 minutes | backend |
 
 The app's values go in `core/Config.kt`. The backend's values are evaluated in SQL and go in `cfg_*` functions, as the other thresholds do.
@@ -56,7 +56,7 @@ The 10% of the re-check and the 10% of the alert are the same number in two plac
 
 | Stage | Trigger | What happens | Who is told |
 |---|---|---|---|
-| 1. Getting low | Level 20% or less, not charging | A position every 15 minutes instead of every hour | Nobody |
+| 1. Getting low | Level 20% or less | A position every 15 minutes instead of every hour | Nobody |
 | 2. Very low | Level 10% or less, not charging, confirmed by a second reading | The 15-minute positions continue | One Telegram message; one more when the condition clears |
 | 3. Switching off | Android announces a shutdown or restart | One last request, marked "switching off" | A Telegram message 5 to 10 minutes later if the phone has not been in contact, in place of the two-hour `silent` message |
 | 4. Stops without warning | Nothing | Nothing | The `silent` message after two hours, as today |
@@ -71,9 +71,13 @@ Logic goes in `core/` and is tested on the JVM. The platform pieces stay thin.
 
 A pure function in `core/` turns a reading (level, charging) into a band:
 
-- `VERY_LOW`: level 10 or less and not charging.
-- `LOW`: level 20 or less and not charging, and not `VERY_LOW`.
+- `VERY_LOW`: level 10 or less.
+- `LOW`: level 11 to 20.
 - `NORMAL`: everything else, including an unknown level.
+
+The charging state is not part of the band (section 2): a tick on a charger at 20% or less is still 15 minutes from the next one. That state goes to the backend with every status and every position, and only the alert uses it (section 6.3).
+
+"Charging" is the battery's own status (section 2). In `core/`, `chargingFromStatus` turns Android's status value into charging, not charging or unknown, and `chargingFrom` takes the first reading that says anything: the battery property, then the last battery broadcast, and Android's own answer only when both say nothing. `chargingNow` in `platform/` supplies the three readings. A reading that fails says nothing. When none can be read, charging is unknown and the status goes without it.
 
 Every rule below uses the band, not the raw numbers. Where the band is read on a path that must not fail (the end of a tick, `AlarmReceiver`, `stopLive()`), a failed read counts as `NORMAL` and never stops the alarm from being armed.
 
@@ -89,7 +93,7 @@ Every rule below uses the band, not the raw numbers. Where the band is read on a
 
 **Margin.** A tick is stamped when it starts and arms the next alarm when it ends, and the alarm grid can add minutes. Stamp to stamp can therefore pass 20 minutes. The watchdog then runs the tick itself, which re-arms over the pending alarm. Only one tick runs at a time, so this is harmless.
 
-**Leaving.** The first tick whose band is `NORMAL` arms the next alarm 60 minutes ahead. No other rule is needed.
+**Leaving.** The first tick whose band is `NORMAL` arms the next alarm 60 minutes ahead. On a charger that is the first tick that reads more than 20%. No other rule is needed.
 
 **Modes.** The alarm chain runs in every mode, as it does today. In live mode and during the SOS hold the service's own faster timing runs alongside it, so the low cadence adds nothing there and takes nothing away.
 
@@ -172,9 +176,9 @@ A reading is one of four kinds:
 | Kind | When |
 |---|---|
 | very low | `battery_pct` is present and 10 or less, and `charging` is present and false |
-| clear | `charging` is present and true, or `battery_pct` is present and 15 or more |
+| clear | `battery_pct` is present and 15 or more, or it is 11 to 14 and `charging` is present and true |
 | between | `battery_pct` is present and 11 to 14, and `charging` is not true |
-| unknown | every other case: a missing level without `charging: true`, or a level of 10 or less with no charging state |
+| unknown | every other case: a missing level, or a level of 10 or less whose `charging` is true or missing |
 
 | Reading | `battery_low` open? | `battery_low_since` | Action |
 |---|---|---|---|
@@ -187,9 +191,10 @@ A reading is one of four kinds:
 | clear | either | any | Set it to null; resolve `battery_low` if open |
 | unknown | either | any | Nothing |
 
+- At 10% or less, `charging: true` says nothing: it does not confirm a run, break one or close the alert. The battery reports it the moment a charger makes contact, also one that loses contact again or is too weak to hold the level, and a gauge can lift a point at that moment. Above 10% such a reading is clear. On a working charger that takes minutes, and the alert then closes at the next check-in.
 - The 2-minute minimum stops two requests sent seconds apart, such as a backlog after a spell offline, from counting as two readings.
 - The 90-minute maximum stops a very low reading from being confirmed by one that arrives long afterwards. It is longer than the longest ordinary gap between two check-ins of an app that has no low cadence. Check-ins further apart than that never confirm each other, so the alert cannot open then. That happens only when the app is already impaired: the location permission is lost, which has its own alert, or Android is holding back the app's background job for more than 90 minutes.
-- Resolving sends the recovery message, with one exception: when the same request also resolves `silent`, `battery_low` is resolved without a message of its own. The "back in contact" message already says the phone is back, and its battery line shows the level and whether the phone is charging (section 6.5).
+- Resolving sends the recovery message, with one exception: when the same request also resolves `silent`, `battery_low` is resolved without a message of its own. The "back in contact" message already says the phone is back, and its battery line shows the level and whether the phone is charging (section 6.5). A phone that comes back on charge at 10% or less closes only `silent`: `battery_low` stays open, and sends its own recovery message once a reading is clear.
 - A `silent` alert opening does not touch `battery_low` or `battery_low_since`. A phone that comes back still very low finds its alert still open and causes no second "battery low".
 
 The alert row copies the newest position and the battery level, as the other tracking alerts do. Like them it cannot be acknowledged: it closes only on a clear reading.
@@ -233,10 +238,10 @@ A `silent` alert that followed an announcement is shown as "Phone silent", like 
 
 | What happens | Messages |
 |---|---|
-| Very low, then she charges it | "battery low", "battery on charge or recovered" |
-| Very low, then the phone switches off, later comes back on charge | "battery low", "phone switched off", "phone back in contact" |
-| Very low, then the phone stops without warning, later comes back on charge | "battery low", "phone silent" after 2 hours, "phone back in contact" |
-| As either row above, but it comes back still very low | The same three; "battery on charge or recovered" follows when a clear reading arrives |
+| Very low, then she charges it | "battery low"; "battery on charge or recovered" at the first check-in on the charger that reads more than 10% |
+| Very low, then the phone switches off, later comes back on charge above 10% | "battery low", "phone switched off", "phone back in contact" |
+| Very low, then the phone stops without warning, later comes back on charge above 10% | "battery low", "phone silent" after 2 hours, "phone back in contact" |
+| As either row above, but it comes back at 10% or less, on charge or not | The same three; "battery on charge or recovered" follows when a clear reading arrives |
 | Switches off without ever reading very low | "phone switched off", "phone back in contact" |
 | Contact comes and goes in live mode | `silent` opens and closes as today; `battery_low` is not affected |
 
@@ -247,6 +252,7 @@ A `silent` alert that followed an announcement is shown as "Phone silent", like 
 | Reading wrongly low once | A few extra positions and one re-check. No message: the next reading does not confirm, and a "between" reading resets the count. |
 | Reading wrongly low for several minutes | One "battery low" and one recovery message. |
 | Reading wrongly high while the battery is nearly empty | No low cadence and no message. The phone stops; `silent` opens as today. |
+| A charger makes contact for a moment, or is too weak to hold the level | The positions stay 15 minutes apart while the level is 20% or less, and an open "battery low" stays open: at 10% or less no recovery message is sent. On a charger too weak to hold the level no "battery low" opens while the level falls (section 2). |
 | Phone stops between the first and second very low reading | No "battery low". `silent` opens as today. |
 | Announcement does not get through in 5 seconds | Nothing is announced. `silent` opens after 2 hours as today. |
 | The battery empties and the phone switches itself off | Expected to announce like any other switch-off: a gate (section 10). If it does not, `silent` opens after 2 hours as today, and the 15-minute positions of stage 1 are already stored. |
@@ -277,13 +283,17 @@ If stage 3 passes the probe but fails on the real phone, the app ships without t
 
 The five emulator gates below were run on 2026-12-24 with the debug build of version 1.2.0, and what was run passed; the record is in the git-ignored gates folder. Three things were left out. Under battery saver (gate 3) only the re-check and one switch-off were run, not the watchdog job or a full 15-minute interval. Row 6 of section 7 was not played. The two hours of silence in row 3 were simulated. The real-phone gates are still to do.
 
+The charging read of section 2 was built after those gates and checked on the same emulator the same day, with the system's charging delay at its default. At 9% with the charger just connected, the build before it reported not charging and this one reported charging at its next status. On the charger from the start, two readings two minutes apart opened no alert and left the hourly pace alone. Off the charger the alert opened at the second reading, and connecting the charger closed it at the next status without the level being raised. The read was then rewritten after a code review, and the steps on the reading and on the alert were run again on the final build with the same results. With the battery's own status made unknown, the last broadcast decided; with both unknown, Android's own answer did. Not shown there: a reading that fails, and a real charger.
+
+Both rules about a charger were changed after that, on the same day (section 2): the pace goes by the level alone, and a charger closes the alert only above 10%. Two of the results above are therefore those of the earlier build and no longer hold. The build with the new rules was run on the same emulator that evening. On the charger at 9% the first tick armed the 5-minute re-check and the second 15 minutes; at 15% a tick armed 15 minutes, and at 21% an hour. No alert opened there. Off the charger the alert opened at the second reading, 2.1 minutes after the first, although a reading on the charger came between the two. On the charger at 9% and at 10% it stayed open and no message was sent; at 12% it closed with its message. Not played on that build: the watchdog job, a full 15-minute interval, and a real charger.
+
 **On an Android 14 emulator, before the build goes onto a real phone.** The emulator can set the battery level and charging state, switch battery saver on, and power off or restart. The app accepts only an HTTPS address, so "a local backend" means the stand-in used for the earlier gate: the repository's own `ingest` handler served over TLS on the loopback address, with the emulator trusting a throwaway certificate authority. Its harness is in the git-ignored gates folder.
 
-1. Level set to 20% or less, not charging, with the last tick more than 20 minutes old: the next watchdog run takes a position without waiting for the hourly alarm, and ticks then arrive 15 minutes apart.
+1. Level set to 20% or less, with the last tick more than 20 minutes old: the next watchdog run takes a position without waiting for the hourly alarm, and ticks then arrive 15 minutes apart. Connecting the charger changes nothing until a tick reads more than 20%.
 2. Level set to 10% or less: one re-check arrives, then the 15-minute cadence continues. Moving the level between 10 and 11 causes no second re-check.
 3. With battery saver on: gates 1 and 2 still pass, and positions are still fresh. This is the condition the feature will most often run under, and version one's own test list names it (v1 14). If it fails, the build does not go onto the phone until the cause is fixed in the app or recorded as a limit the owner accepts. Stage 2 does not depend on it.
 4. Power off, restart, and the level set to 0 while not charging: in each case the flagged request reaches the local backend, and the delay the open broadcast adds to the power-off is measured. The emulator trusts the stand-in's certificate only until its next restart, so the trust is set again after each case. One more run uses a stand-in that accepts the connection and never answers: the power-off is held no longer than the 5 seconds.
-5. Against the local backend: the alert opens only at the second reading, closes on charge, and the switched-off wording appears 5 to 10 minutes after the announcement. On the emulator a charger at a fixed level below 90% never reads as charging, so two checks are needed. Raising the level to 15 or more shows that the alert closes by level. Setting the system's charging-state delay to 0, connecting the charger and raising the level by one while it stays below 15 shows that it closes on charge.
+5. Against the local backend: the alert opens only at the second reading, and the switched-off wording appears 5 to 10 minutes after the announcement. Raising the level to 15 or more shows that the alert closes by level. Connecting the charger at 10% or less, with the system's charging-state delay left at its default, shows that the alert stays open; raising the level to between 11 and 14 on the charger shows that it closes on charge. The battery is driven from the emulator's console (`adb emu power`). An override set with `dumpsys battery set` changes only the broadcast Android holds: it does not reach the level or the battery's own status, which the app asks first.
 
 **On the real phone, only when the maintainer asks.** How far the 5-minute grid moves a re-check; the cadence in deep sleep; battery saver as she has it set; one real switch-off. A switch-off from an empty battery can be seen on the real phone only by running it flat, which is the maintainer's choice. Records stay in the git-ignored `docs/superpowers/gates/`.
 
@@ -291,7 +301,7 @@ The five emulator gates below were run on 2026-12-24 with the debug build of ver
 
 What this design adds to the app's work:
 
-- Positions every 15 minutes instead of every 60, only while the band is `LOW` or `VERY_LOW`.
+- Positions every 15 minutes instead of every 60, only while the band is `LOW` or `VERY_LOW`. That includes a phone on its charger at 20% or less, where the cost does not matter.
 - One re-check per run-down.
 - One short request at switch-off.
 - No wake lock held between ticks and no location request kept running: each tick takes and releases its own, as today.
@@ -301,7 +311,7 @@ The app's real cost is measured, not estimated. Android keeps its own per-app ba
 ## 12. Testing
 
 - **App, on the JVM, written first:**
-  - the band at every boundary (10, 11, 20, 21, charging, unknown level);
+  - the band at every boundary (10, 11, 20, 21, unknown level), and a tick on a charger paced by its level;
   - `cadenceMs` for each band;
   - `nextDelayMs` for each band, for the first `VERY_LOW`, for a second `VERY_LOW` after a `LOW`, and after a `NORMAL` has cleared the flag;
   - `isOverdue` at 20 and at 75 minutes for each band;
@@ -310,7 +320,7 @@ The app's real cost is measured, not estimated. Android keeps its own per-app ba
   - the announcement sequence with fakes: the 1-second limit, the wait ending at 5 seconds while the request is still running, the request's contents, a sample that was already queued not queued again but its fix still sent, the queue left as it is whatever the answer, no waiting on a running cycle;
   - the wire field left out when not set.
 - **Backend, against the local stack:**
-  - every row of the two tables in section 6.3, including a missing level, a missing charging state, two requests one second apart and two more than 90 minutes apart;
+  - every row of the two tables in section 6.3, including a missing level, a missing charging state, a charging reading at 10% or less with and without an open alert, two requests one second apart and two more than 90 minutes apart;
   - `battery_low` resolved without a message when the same request resolves `silent`;
   - `battery_low` untouched when `silent` opens;
   - the 5-minute threshold with and without `devices.shutdown_at`; that column cleared by the next status without the flag, left alone by a request with no status, and cleared when the watchdog opens the alert;
@@ -336,4 +346,4 @@ The app's real cost is measured, not estimated. Android keeps its own per-app ba
 - That the same broadcast is sent when the phone switches itself off because the battery is empty, and that a request still fits then. On the emulator: yes. The real phone can show it only by being run flat.
 - How OxygenOS battery saver treats the app's alarms, location requests and uploads (gate 3 on the emulator, then the real phone).
 - How far the 5-minute alarm grid moves a 5-minute re-check on the real phone.
-- What this phone reports as its charging state on a weak charger, and how soon after it is plugged in. Stock Android 14 delays it (section 2); whether OxygenOS keeps that delay is not known. If the delay proves a nuisance, the app can read the battery's own status instead, which changes at plug-in but may also count a charger too weak to hold the level. That would change what `charging` means in every status, so it is the owner's decision.
+- What this phone's battery status says on a charger too weak to hold the level: charging, or discharging. The app reads that status (section 2), so the first answer means no "battery low" while the level falls on such a charger. To be checked on the real phone.

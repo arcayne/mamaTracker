@@ -40,11 +40,11 @@ object Config {
 
     // Low battery (low-battery design 3, in docs/superpowers/specs/2026-12-24-low-battery-design.md). The backend
     // keeps the thresholds of its alert in SQL. The 10% is in both places, and nothing breaks if the two drift.
-    /** At this level or below, and not charging: a tick every [LOW_INTERVAL_MS]. */
+    /** At this level or below, on a charger or not: a tick every [LOW_INTERVAL_MS]. */
     const val LOW_BATTERY_PCT = 20
     const val LOW_INTERVAL_MS = 15 * MINUTE_MS
     const val LOW_OVERDUE_TICK_MS = 20 * MINUTE_MS
-    /** At this level or below, and not charging: one re-check, [RECHECK_DELAY_MS] after the tick that read it. */
+    /** At this level or below: one re-check, [RECHECK_DELAY_MS] after the tick that read it. */
     const val VERY_LOW_BATTERY_PCT = 10
     const val RECHECK_DELAY_MS = 5 * MINUTE_MS
 

@@ -8,6 +8,11 @@ export interface AppIn {
   /** True for an app that came with the phone. */
   system: boolean;
   installed_at: string | null;
+  /**
+   * The installer of record as Android names it: a package, or the empty string when it names
+   * none. Null means "not reported": the stored value stays.
+   */
+  installer: string | null;
 }
 
 /** Running total of notifications for one app on one of the phone's local days. */
@@ -65,6 +70,15 @@ function isPackage(v: unknown): v is string {
 }
 
 /**
+ * The installer of record: a package name, or the empty string, which the phone sends when
+ * Android names none. Anything else is "not reported". Like a label, it is never a reason to
+ * refuse a snapshot.
+ */
+function parseInstaller(v: unknown): string | null {
+  return v === "" || isPackage(v) ? v : null;
+}
+
+/**
  * The snapshot, or null if any app in it has no usable package name or `system` flag. A snapshot
  * is all or nothing: one read in part would make the apps left out look removed.
  */
@@ -83,6 +97,7 @@ function parseApps(raw: unknown): AppIn[] | null {
       // compares install times between snapshots to tell a new install from an update, so the
       // value must be the same every time it is sent.
       installed_at: installed === null ? null : new Date(installed).toISOString(),
+      installer: parseInstaller(a.installer),
     });
   }
   return [...apps.values()];

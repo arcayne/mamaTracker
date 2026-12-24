@@ -27,6 +27,8 @@ const ALERT_LOG_COLUMNS = `${ALERT_COLUMNS}, subject`;
  */
 const CURATION_COLUMNS = "curation_at, apps_at, dnd_on, notification_access, clearing";
 const APP_COLUMNS = "package, label, system, installed_at, first_seen_at, mark";
+/** With the installer of record, which a backend one update behind does not have. */
+const APP_COLUMNS_WITH_INSTALLER = `${APP_COLUMNS}, installer`;
 
 const NOT_ADMIN = "Only an admin can change this.";
 /** Why the database refused a change, by its error code, in words for the admin. */
@@ -219,11 +221,18 @@ export function createApi(client: SupabaseClient): Api {
 
     async apps(deviceId, nowMs): Promise<AppsData> {
       const since = daysAgoLocal(nowMs, COUNT_DAYS - 1);
-      const [apps, counts] = await Promise.all([
+      const list = (columns: string) =>
         allPages<AppRow>((first, last) =>
-          client.from("apps").select(APP_COLUMNS).eq("device_id", deviceId)
+          client.from("apps").select(columns).eq("device_id", deviceId)
             .is("removed_at", null).order("package").range(first, last) as PromiseLike<Rows<AppRow>>
-        ),
+        );
+      const [apps, counts] = await Promise.all([
+        // A backend without the installer update has no such column. The list must still load
+        // there, without saying where an app came from; any other failure is a failure.
+        list(APP_COLUMNS_WITH_INSTALLER).catch((e) => {
+          if ((e as { code?: string }).code !== NO_SUCH_COLUMN) throw e;
+          return list(APP_COLUMNS);
+        }),
         allPages<CountRow>((first, last) =>
           client.from("notification_counts").select("package, count").eq("device_id", deviceId)
             .gte("day", since).order("day").order("package")

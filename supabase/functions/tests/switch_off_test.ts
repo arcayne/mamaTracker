@@ -229,7 +229,13 @@ const readsVeryLow: Step = async (h) => {
 };
 const switchesOff: Step = (h) => announce(h, { battery_pct: 3 });
 const isAwayFor4Hours: Step = (h) => pass(h, 4 * HOUR);
-const comesOnCharge: Step = (h) => checkIn(h, { battery_pct: 4, charging: true });
+/** On charge and above 10%: a clear reading. */
+const comesOnCharge: Step = (h) => checkIn(h, { battery_pct: 12, charging: true });
+/** On charge by the phone's word at 10% or less, which clears nothing. 15 minutes go by. */
+const comesOnChargeStillVeryLow: Step = async (h) => {
+  await checkIn(h, { battery_pct: 4, charging: true });
+  await pass(h, 15 * MIN);
+};
 /** Back, but still very low: it checks in twice before anybody charges it. */
 const comesBackVeryLow: Step = async (h) => {
   await checkIn(h, { battery_pct: 4 });
@@ -240,6 +246,11 @@ const comesBackVeryLow: Step = async (h) => {
 
 const RUN_DOWNS: [name: string, steps: Step[], messages: string[]][] = [
   ["very low, then charged", [readsVeryLow, comesOnCharge], [LOW, CHARGED]],
+  [
+    "very low, on charge at 10% or less, then above it",
+    [readsVeryLow, comesOnChargeStillVeryLow, comesOnCharge],
+    [LOW, CHARGED],
+  ],
   [
     "very low, switched off, back on charge",
     [readsVeryLow, switchesOff, isAwayFor4Hours, comesOnCharge],
@@ -253,6 +264,11 @@ const RUN_DOWNS: [name: string, steps: Step[], messages: string[]][] = [
   [
     "very low, switched off, back still very low, then charged",
     [readsVeryLow, switchesOff, isAwayFor4Hours, comesBackVeryLow, comesOnCharge],
+    [LOW, OFF, BACK, CHARGED],
+  ],
+  [
+    "very low, switched off, back on charge at 10% or less, then above it",
+    [readsVeryLow, switchesOff, isAwayFor4Hours, comesOnChargeStillVeryLow, comesOnCharge],
     [LOW, OFF, BACK, CHARGED],
   ],
   [

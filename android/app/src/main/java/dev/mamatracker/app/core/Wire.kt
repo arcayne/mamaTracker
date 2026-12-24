@@ -70,6 +70,11 @@ data class AppDto(
     val system: Boolean,
     /** The first install, the same string every time: the server compares it to tell a new install from an update. */
     @SerialName("installed_at") val installedAt: String?,
+    /**
+     * The installer of record: a package name, or the empty string when Android names none. Null,
+     * which is left out, means the phone did not read it.
+     */
+    val installer: String? = null,
 )
 
 /** A running total: the notifications one app has posted so far on one of the phone's local days. */

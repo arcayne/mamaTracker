@@ -33,6 +33,12 @@ export interface NotificationContext {
   /** Stray only: the app's package, and its name on the phone if it is still known. */
   subject: string | null;
   subject_label: string | null;
+  /**
+   * Stray only: the app's installer of record. A package name, the empty string when Android
+   * names none, null when the phone did not report it. Left out by a database that does not
+   * have the column yet.
+   */
+  subject_installer?: string | null;
 }
 
 /** "5 min", "2 h 10 min", "1 d 3 h". Negative or tiny values read "less than a minute". */
@@ -69,6 +75,26 @@ function appName(c: NotificationContext): string {
   return c.subject_label && c.subject_label !== c.subject
     ? `${c.subject_label} (${c.subject})`
     : c.subject;
+}
+
+const PLAY_STORE = "com.android.vending";
+/** Android's own installer, which is the installer of record for an app installed from a file. */
+const FILE_INSTALLERS = ["com.google.android.packageinstaller", "com.android.packageinstaller"];
+
+/**
+ * Where a new app came from, as one line, or none when the phone did not say. It states the
+ * installer of record and nothing more: an app from the Play Store is no more one of her apps
+ * than any other, so the line never reads as "this one is fine".
+ */
+function installerLine(c: NotificationContext): string[] {
+  const by = c.subject_installer;
+  if (by == null) return [];
+  if (by === "") return ["No installer on record, as when an app is put there by cable."];
+  if (by === PLAY_STORE) return ["Installed through the Play Store."];
+  if (FILE_INSTALLERS.includes(by)) {
+    return ["Installed from a file on the phone, not through the Play Store."];
+  }
+  return [`Installed by ${by}, not through the Play Store.`];
 }
 
 /** How one kind of alert is worded. */
@@ -113,8 +139,8 @@ const OPENED: Record<AlertKind, KindSpec> = {
   },
   battery_low: {
     title: "🪫 battery low",
-    // The alert always has a level: it opens only on a reading that has one. Android is late to
-    // report a charger, so the text says only what the phone reports (low-battery design 6.5).
+    // The alert always has a level: it opens only on a reading that has one. The text says what
+    // the phone reports, not what is true of the charger (low-battery design 2 and 6.5).
     body: (c) =>
       `The battery reads ${c.alert_battery_pct}% and the phone does not report that it is ` +
       `charging. Noticed at ${formatClock(c.opened_at)}.`,
@@ -124,8 +150,11 @@ const OPENED: Record<AlertKind, KindSpec> = {
     storedClosed: true,
     title: "📦 new app installed",
     body: (c) =>
-      `${appName(c)} appeared on the phone at ${formatClock(c.opened_at)}.\n` +
-      "It is not one of her apps. Mark it or remove it.",
+      [
+        `${appName(c)} appeared on the phone at ${formatClock(c.opened_at)}.`,
+        ...installerLine(c),
+        "It is not one of her apps. Mark it or remove it.",
+      ].join("\n"),
   },
   notification_access_lost: {
     plain: true,

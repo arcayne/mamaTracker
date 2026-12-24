@@ -8,7 +8,7 @@ It was built to run on one phone for one family. Everything is yours to host: th
 
 ## What it does
 
-- **Hourly location.** One location an hour, or one every 15 minutes while the battery is at 20% or less and not charging, in the background, through deep sleep. After a restart it starts again by itself, at the first unlock if the phone has a screen lock.
+- **Hourly location.** One location an hour, or one every 15 minutes while the battery is at 20% or less, in the background, through deep sleep. After a restart it starts again by itself, at the first unlock if the phone has a screen lock.
 - **Live mode.** An admin can switch to one location a minute from the web page. It turns itself off after 30 minutes.
 - **SOS button.** Holding the button for 1.5 seconds alerts the admins on Telegram with the phone's position and turns live mode on.
 - **Call buttons.** One or two large buttons on the phone's screen that call a family contact.
