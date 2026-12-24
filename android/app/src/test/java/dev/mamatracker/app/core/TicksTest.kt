@@ -2,6 +2,7 @@ package dev.mamatracker.app.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -17,34 +18,8 @@ class TicksTest {
     private var ids = 0
     private val factory = FixFactory(clocks) { "id${++ids}" }
 
-    private inner class Loc : LocationSource {
-        var current: LocationSample? = null
-        var last: LocationSample? = null
-        var currentThrows = false
-        var gate: CompletableDeferred<Unit>? = null
-        override suspend fun current(timeoutMs: Long): LocationSample? {
-            gate?.await()
-            if (currentThrows) throw IllegalStateException("no provider")
-            return current
-        }
-        override suspend fun lastKnown() = last
-    }
-
-    private inner class Env : TickEnv {
-        val armed = mutableListOf<Long>()
-        var stamps = 0
-        var usable = true
-        var running = true
-        override fun batteryPct() = 77
-        override fun charging() = false
-        override fun locationUsable() = usable
-        override fun armAlarm(delayMs: Long) { armed += delayMs }
-        override fun stampTick() { stamps++ }
-        override fun serviceRunning() = running
-    }
-
-    private val loc = Loc()
-    private val env = Env()
+    private val loc = FakeLocation()
+    private val env = FakeTickEnv()
     private var uploads = 0
     private var uploadThrows = false
     private val runner = TickRunner(loc, env, factory, TickSchedule(), queue, mode) {
@@ -181,15 +156,159 @@ class TicksTest {
 
     @Test
     fun overdueRule() {
-        assertTrue(isOverdue(null, 1_000, 3))
+        assertTrue(isOverdue(null, 1_000, 3, BatteryBand.NORMAL))
         val stamp = TickStamp(elapsedMs = 1_000, bootCount = 3)
-        assertTrue(isOverdue(stamp, 2_000, 4)) // the phone restarted
-        assertFalse(isOverdue(stamp, 1_000 + Config.OVERDUE_TICK_MS, 3))
-        assertTrue(isOverdue(stamp, 1_001 + Config.OVERDUE_TICK_MS, 3))
+        assertTrue(isOverdue(stamp, 2_000, 4, BatteryBand.NORMAL)) // the phone restarted
+        assertFalse(isOverdue(stamp, 1_000 + Config.OVERDUE_TICK_MS, 3, BatteryBand.NORMAL))
+        assertTrue(isOverdue(stamp, 1_001 + Config.OVERDUE_TICK_MS, 3, BatteryBand.NORMAL))
     }
 
     @Test
     fun noLocationMeansNoFix() {
         assertNull(factory.make(null, 50, true, Mode.LIVE))
+    }
+
+    // A low battery (low-battery design 5.2, 5.3).
+
+    private val schedule = TickSchedule()
+
+    /** The next delay, in minutes. */
+    private fun next(band: BatteryBand, fresh: Boolean = true, usable: Boolean = true): Long =
+        schedule.nextDelayMs(gotFreshFix = fresh, locationUsable = usable, band = band) / Config.MINUTE_MS
+
+    @Test
+    fun aLowBatteryMeansATickEveryFifteenMinutesWhateverTheFix() {
+        assertEquals(15L, next(BatteryBand.LOW))
+        assertEquals(15L, next(BatteryBand.LOW, fresh = false))
+        assertEquals(15L, next(BatteryBand.LOW, fresh = false))
+        assertEquals(15L, next(BatteryBand.LOW, fresh = false, usable = false))
+    }
+
+    @Test
+    fun theFirstVeryLowTickIsFollowedByOneReCheck() {
+        assertEquals(5L, next(BatteryBand.VERY_LOW))
+        assertEquals(15L, next(BatteryBand.VERY_LOW))
+        assertEquals(15L, next(BatteryBand.VERY_LOW, fresh = false))
+    }
+
+    @Test
+    fun theReCheckDoesNotDependOnTheFix() {
+        assertEquals(5L, next(BatteryBand.VERY_LOW, fresh = false, usable = false))
+        assertEquals(15L, next(BatteryBand.VERY_LOW, fresh = false, usable = false))
+    }
+
+    @Test
+    fun aLevelThatMovesBetweenLowAndVeryLowCausesOneReCheck() {
+        assertEquals(15L, next(BatteryBand.LOW))
+        assertEquals(5L, next(BatteryBand.VERY_LOW))
+        assertEquals(15L, next(BatteryBand.LOW))
+        assertEquals(15L, next(BatteryBand.VERY_LOW))
+    }
+
+    @Test
+    fun aNormalTickMakesRoomForAnotherReCheck() {
+        assertEquals(5L, next(BatteryBand.VERY_LOW))
+        assertEquals(60L, next(BatteryBand.NORMAL, fresh = false)) // the very low tick counts as the retry
+        assertEquals(5L, next(BatteryBand.VERY_LOW))
+    }
+
+    @Test
+    fun theFirstNormalTickAfterALowOneArmsAnHourAndTheRetryIsBackAfterIt() {
+        assertEquals(15L, next(BatteryBand.LOW))
+        assertEquals(60L, next(BatteryBand.NORMAL, fresh = false)) // it came as soon as a retry would have
+        assertEquals(15L, next(BatteryBand.NORMAL, fresh = false))
+        assertEquals(60L, next(BatteryBand.NORMAL, fresh = false))
+    }
+
+    @Test
+    fun armingOutsideATickUsesUpNeitherTheRetryNorTheReCheck() {
+        assertEquals(15L, next(BatteryBand.NORMAL, fresh = false)) // the one retry
+        assertEquals(60 * Config.MINUTE_MS, freshCadenceMs { BatteryBand.NORMAL })
+        assertEquals(60L, next(BatteryBand.NORMAL, fresh = false)) // still the tick after the retry
+
+        assertEquals(15 * Config.MINUTE_MS, freshCadenceMs { BatteryBand.VERY_LOW })
+        assertEquals(5L, next(BatteryBand.VERY_LOW)) // the re-check was still to come
+        assertEquals(60 * Config.MINUTE_MS, freshCadenceMs { BatteryBand.NORMAL })
+        assertEquals(15L, next(BatteryBand.VERY_LOW)) // and it does not come again
+    }
+
+    @Test
+    fun aLowBatteryMakesATickOverdueAfterTwentyMinutes() {
+        val stamp = TickStamp(elapsedMs = 1_000, bootCount = 3)
+        val at20 = 1_000 + 20 * Config.MINUTE_MS
+        val at75 = 1_000 + 75 * Config.MINUTE_MS
+        for (band in listOf(BatteryBand.LOW, BatteryBand.VERY_LOW)) {
+            assertFalse("$band", isOverdue(stamp, at20, 3, band))
+            assertTrue("$band", isOverdue(stamp, at20 + 1, 3, band))
+            assertTrue("$band", isOverdue(stamp, at75, 3, band))
+            assertTrue("$band", isOverdue(null, 1_000, 3, band))
+            assertTrue("$band", isOverdue(stamp, 2_000, 4, band)) // the phone restarted
+        }
+        assertFalse(isOverdue(stamp, at20 + 1, 3, BatteryBand.NORMAL))
+        assertFalse(isOverdue(stamp, at75, 3, BatteryBand.NORMAL))
+        assertTrue(isOverdue(stamp, at75 + 1, 3, BatteryBand.NORMAL))
+    }
+
+    @Test
+    fun theWatchdogGoesByTheBatteryAsItIsNowAndAReadingThatFailsCountsAsNormal() {
+        val stamp = TickStamp(elapsedMs = 1_000, bootCount = 3)
+        val now = 1_000 + 30 * Config.MINUTE_MS
+        assertTrue(isOverdueNow(stamp, now, 3) { BatteryBand.LOW })
+        assertFalse(isOverdueNow(stamp, now, 3) { BatteryBand.NORMAL })
+        assertFalse(isOverdueNow(stamp, now, 3) { throw IllegalStateException("no battery service") })
+    }
+
+    @Test
+    fun aTickArmsByTheReadingItsFixCarries() = runTest {
+        val readings = ArrayDeque(listOf(15, 80)) // a gauge that jumps between two readings
+        env.level = { readings.removeFirst() }
+        loc.current = sample(ageMs = 0)
+        assertTrue(runner.tick())
+        assertEquals(15, queue.fixes.values.single().batteryPct)
+        assertEquals(listOf(Config.LOW_INTERVAL_MS), env.armed)
+    }
+
+    @Test
+    fun aVeryLowBatteryBringsOneReCheckThenATickEveryFifteenMinutesUntilItCharges() = runTest {
+        env.level = { 10 }
+        repeat(3) { runner.tick() }
+        env.onCharge = true
+        runner.tick()
+        assertEquals(
+            listOf(Config.RECHECK_DELAY_MS, Config.LOW_INTERVAL_MS, Config.LOW_INTERVAL_MS, Config.NORMAL_INTERVAL_MS),
+            env.armed,
+        )
+        assertEquals(4, uploads) // the re-check is an ordinary tick
+    }
+
+    @Test
+    fun aFailedUploadDoesNotCostTheLowCadence() = runTest {
+        env.level = { 15 }
+        env.usable = false // no retry, so the 15 minutes can only come from the battery
+        uploadThrows = true
+        assertTrue(runCatching { runner.tick() }.isFailure)
+        assertEquals(listOf(Config.LOW_INTERVAL_MS), env.armed)
+    }
+
+    @Test
+    fun aBatteryThatCannotBeReadCountsAsNormalAndTheAlarmIsStillArmed() = runTest {
+        env.level = { throw IllegalStateException("no battery service") }
+        env.usable = false // no retry, so the 60 minutes can only come from the band
+        assertTrue(runCatching { runner.tick() }.isFailure)
+        assertEquals(listOf(Config.NORMAL_INTERVAL_MS), env.armed)
+        env.level = { 77 }
+        assertTrue(runner.tick()) // and the runner is free again
+    }
+
+    @Test
+    fun aTickCutShortBeforeItsReadingStillArmsByTheBattery() = runTest {
+        env.level = { 15 }
+        env.usable = false
+        loc.gate = CompletableDeferred()
+        val cut = launch { runner.tick() } // the service is destroyed while the tick waits for a location
+        runCurrent()
+        cut.cancel()
+        runCurrent()
+        assertEquals(listOf(Config.LOW_INTERVAL_MS), env.armed)
     }
 }

@@ -19,7 +19,7 @@ Switch it off: Settings > Battery > More settings > "Sleep standby optimisation"
 
 ## Other things seen
 
-- **Exact alarms move onto a 5-minute grid.** As the phone goes idle, OxygenOS can move an exact alarm onto a 5-minute grid of time since boot, so one alarm can fire a few minutes early or late. The app uses exact alarms only for intervals of 15 minutes or more.
+- **Exact alarms move onto a 5-minute grid.** As the phone goes idle, OxygenOS can move an exact alarm onto a 5-minute grid of time since boot, so one alarm can fire a few minutes early or late. The app uses exact alarms only for intervals of 15 minutes or more, with one exception: the 5-minute re-check of a very low battery. The grid does no harm there, because nothing depends on when the re-check comes. It only brings the server a second reading sooner, and if it comes too early to count as one, the next 15-minute alarm does instead.
 - **The battery gauge can jump.** The reported battery level changed by tens of percent after a restart and wandered during the morning. Treat the battery figure in alerts as a rough guide.
 
 ## Settings the checklist asks for on a OnePlus

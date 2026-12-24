@@ -66,6 +66,7 @@ const KINDS: Record<AlertKind, KindFacts> = {
   stale_location: { label: "Location is old" },
   location_off: { label: "Location switched off" },
   permission_lost: { label: "Location permission lost" },
+  battery_low: { label: "Battery low" },
   stray: { label: "New app installed", curation: true },
   notification_access_lost: { label: "Notification access lost", curation: true },
   dnd_off: { label: "Do Not Disturb is off", curation: true },

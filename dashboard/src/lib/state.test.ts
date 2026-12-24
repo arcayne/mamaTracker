@@ -67,6 +67,7 @@ test("every alert kind has a plain label", () => {
   expect(alertLabel("stale_location")).toBe("Location is old");
   expect(alertLabel("location_off")).toBe("Location switched off");
   expect(alertLabel("permission_lost")).toBe("Location permission lost");
+  expect(alertLabel("battery_low")).toBe("Battery low");
   expect(alertLabel("stray")).toBe("New app installed");
   expect(alertLabel("notification_access_lost")).toBe("Notification access lost");
   expect(alertLabel("dnd_off")).toBe("Do Not Disturb is off");
@@ -97,8 +98,8 @@ test("a stray is an app that someone installed and nobody has marked", () => {
 test("the three curation kinds are told from the tracking ones", () => {
   expect(["stray", "notification_access_lost", "dnd_off"].map((k) => isCurationKind(k as never)))
     .toEqual([true, true, true]);
-  expect(["sos", "silent", "stale_location", "location_off", "permission_lost"]
-    .map((k) => isCurationKind(k as never))).toEqual([false, false, false, false, false]);
+  expect(["sos", "silent", "stale_location", "location_off", "permission_lost", "battery_low"]
+    .map((k) => isCurationKind(k as never))).toEqual([false, false, false, false, false, false]);
 });
 
 test("a kind this build does not know is shown by its name and breaks nothing", () => {

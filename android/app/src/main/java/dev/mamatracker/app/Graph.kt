@@ -8,6 +8,8 @@ import dev.mamatracker.app.core.FixFactory
 import dev.mamatracker.app.core.ModeController
 import dev.mamatracker.app.core.NotificationCounts
 import dev.mamatracker.app.core.QueueStore
+import dev.mamatracker.app.core.SwitchOffAnnouncement
+import dev.mamatracker.app.core.SwitchOffMarker
 import dev.mamatracker.app.core.TickEnv
 import dev.mamatracker.app.core.TickRunner
 import dev.mamatracker.app.core.TickSchedule
@@ -43,7 +45,9 @@ class Graph(app: Context, scope: CoroutineScope) {
     val phone = PhoneCuration(app, CurationListener.link(app))
     val curation = CurationReporter(phone, curationStore, counts, clocks, app.packageName)
 
-    val uploader = Uploader(queue, HttpTransport(tokens), status, prefs, mode, clocks, scope, curation)
+    private val transport = HttpTransport(tokens)
+    private val switchOff = SwitchOffMarker(clocks)
+    val uploader = Uploader(queue, transport, status, prefs, mode, clocks, scope, curation, switchOff)
     val factory = FixFactory(clocks)
     val location = FusedLocationSource(app)
 
@@ -59,4 +63,6 @@ class Graph(app: Context, scope: CoroutineScope) {
     }
 
     val ticks = TickRunner(location, tickEnv, factory, TickSchedule(), queue, mode) { uploader.run() }
+    val announcement =
+        SwitchOffAnnouncement(switchOff, location, tickEnv, factory, queue, mode, uploader, transport, scope)
 }

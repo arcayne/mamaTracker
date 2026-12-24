@@ -12,6 +12,8 @@ export interface StatusIn {
   battery_exempt: boolean;
   mode: Mode;
   app_version: string;
+  /** Android has announced a switch-off or a restart (low-battery design 6.1). */
+  shutting_down: boolean;
 }
 
 /** A valid fix, with both times already in server time. */
@@ -133,6 +135,9 @@ function parseStatus(s: unknown): StatusIn | null {
     battery_exempt: s.battery_exempt,
     mode: s.mode,
     app_version: s.app_version,
+    // Only `true` counts. Absent or anything else is false and never a reason to refuse the
+    // request: an app from before the field does not send it.
+    shutting_down: s.shutting_down === true,
   };
 }
 

@@ -59,6 +59,8 @@ fun reportedMode(mode: Mode, serviceRunning: Boolean): Mode = if (serviceRunning
  * priority request, once per cycle. It is asked for only after the priority request has been
  * answered, the cycle waits [Config.CURATION_BLOCK_MS] for it at most, and no exception from it
  * and nothing it returns can fail the cycle.
+ *
+ * While [switchOff] is set, every status says that the phone is switching off (low-battery design 5.4).
  */
 class Uploader(
     private val queue: QueueStore,
@@ -69,6 +71,7 @@ class Uploader(
     private val clocks: Clocks,
     private val scope: CoroutineScope,
     private val curation: CurationPort? = null,
+    private val switchOff: SwitchOffMarker? = null,
 ) {
     private val lock = Any()
     /** Callers waiting for the next cycle, which has not started yet. */
@@ -235,12 +238,14 @@ class Uploader(
         return post(full(events, fixes, token))?.let { it to null }
     }
 
-    private fun full(
+    /** Every request with a status is built here, that of [SwitchOffAnnouncement] too, so none can miss the flag. */
+    internal fun full(
         events: List<QueuedEvent>, fixes: List<QueuedFix>, token: String?, block: CurationDto? = null,
     ): String = Wire.encode(
         IngestRequest(
             sentAt = IsoTime.format(clocks.wallMs()),
-            status = env.status(reportedMode(mode.effective(), env.serviceRunning()), counters.rejectedCount),
+            status = env.status(reportedMode(mode.effective(), env.serviceRunning()), counters.rejectedCount)
+                .copy(shuttingDown = switchOff?.flag()),
             fcmToken = token,
             events = events.map {
                 EventDto(

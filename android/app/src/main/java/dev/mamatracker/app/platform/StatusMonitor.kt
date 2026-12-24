@@ -9,10 +9,12 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import dev.mamatracker.app.BuildConfig
+import dev.mamatracker.app.core.BatteryBand
 import dev.mamatracker.app.core.Mode
 import dev.mamatracker.app.core.PhoneState
 import dev.mamatracker.app.core.StatusDto
 import dev.mamatracker.app.core.UploaderEnv
+import dev.mamatracker.app.core.batteryBand
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,6 +34,8 @@ class StatusMonitor(
             .takeIf { it in 0..100 }
 
     fun charging(): Boolean = context.getSystemService(BatteryManager::class.java).isCharging
+
+    fun batteryBand(): BatteryBand = batteryBand(batteryPct(), charging())
 
     fun locationEnabled(): Boolean = context.getSystemService(LocationManager::class.java).isLocationEnabled
 

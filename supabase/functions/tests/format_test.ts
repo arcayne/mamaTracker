@@ -21,7 +21,9 @@ function ctx(overrides: Partial<NotificationContext> = {}): NotificationContext 
     },
     alert_battery_pct: 64,
     device_battery_pct: 60,
+    device_charging: false,
     last_contact_at: "2026-11-09T11:59:00+00:00",
+    alert_shutdown_at: null,
     subject: null,
     subject_label: null,
     ...overrides,
@@ -94,8 +96,10 @@ Deno.test("a silent message gives the time of last contact", () => {
   assert(!late.includes("acknowledged"));
 });
 
-Deno.test("each condition has its own opened and resolved wording", () => {
-  const kinds = ["silent", "stale_location", "location_off", "permission_lost"] as const;
+Deno.test("each condition has its own opened and resolved wording, and a note when late", () => {
+  const kinds = [
+    "silent", "stale_location", "location_off", "permission_lost", "battery_low",
+  ] as const;
   const titles = new Set<string>();
   for (const kind of kinds) {
     for (const phase of ["opened", "resolved"] as const) {
@@ -106,8 +110,14 @@ Deno.test("each condition has its own opened and resolved wording", () => {
       titles.add(text.split("\n")[0]);
       assertStringIncludes(text, "Battery:");
     }
+    // Sent only after the problem was over: the same text, and the note that it is.
+    assertEquals(
+      formatMessage(ctx({ kind, resolved_at: "2026-11-09T11:55:00+00:00" }), NOW),
+      formatMessage(ctx({ kind }), NOW) + "\nNote: this has since cleared (at 12:55 on 9 Nov).",
+      kind,
+    );
   }
-  assertEquals(titles.size, 8);
+  assertEquals(titles.size, 10);
 });
 
 Deno.test("a resolved message uses the newest fix and both times", () => {
@@ -120,6 +130,107 @@ Deno.test("a resolved message uses the newest fix and both times", () => {
   assertStringIncludes(text, "12:40 on 9 Nov");
   assertStringIncludes(text, "q=41.40000,2.20000");
   assertStringIncludes(text, "Battery: 60%");
+});
+
+// Low battery and switch-off (low-battery design 6.5).
+
+/** A recovery message at 12:55 in Europe/Madrid. */
+const recovery = (overrides: Partial<NotificationContext>) =>
+  formatMessage(
+    ctx({ phase: "resolved", resolved_at: "2026-11-09T11:55:00+00:00", ...overrides }),
+    NOW,
+  );
+const lastLine = (text: string) => text.split("\n").at(-1);
+
+Deno.test("a battery-low message gives the level the alert opened with and the usual lines", () => {
+  assertEquals(formatMessage(ctx({ kind: "battery_low", alert_battery_pct: 9 }), NOW), [
+    "🪫 battery low: Mum's phone",
+    "The battery reads 9% and the phone does not report that it is charging. " +
+    "Noticed at 12:40 on 9 Nov.",
+    "Last position: https://www.google.com/maps?q=41.38510,2.17340",
+    "Position from: 25 min ago (±12 m)",
+    "Battery: 9%",
+  ].join("\n"));
+});
+
+Deno.test("a battery on charge or recovered is told with the standard recovery lines", () => {
+  assertEquals(
+    recovery({ kind: "battery_low", device_battery_pct: 12, device_charging: true }),
+    [
+      "✅ battery on charge or recovered: Mum's phone",
+      "Resolved at 12:55 on 9 Nov. The problem began at 12:40 on 9 Nov.",
+      "Last position: https://www.google.com/maps?q=41.40000,2.20000",
+      "Position from: 2 min ago (±30 m)",
+      "Battery: 12%, charging",
+    ].join("\n"),
+  );
+});
+
+Deno.test("a phone that said it was switching off is reported as switched off, not as silent", () => {
+  const announced = { kind: "silent", alert_shutdown_at: "2026-11-09T11:33:00+00:00" } as const;
+  const text = formatMessage(ctx(announced), NOW);
+  assertEquals(text, [
+    "📴 phone switched off: Mum's phone",
+    "The phone said it was switching off or restarting at 12:33 on 9 Nov " +
+    "and has not been in contact since.",
+    "Last position: https://www.google.com/maps?q=41.38510,2.17340",
+    "Position from: 25 min ago (±12 m)",
+    "Battery: 64%",
+  ].join("\n"));
+  // Sent late, after the phone came back: the same text, and the note that it is over.
+  assertEquals(
+    formatMessage(ctx({ ...announced, resolved_at: "2026-11-09T11:55:00+00:00" }), NOW),
+    text + "\nNote: this has since cleared (at 12:55 on 9 Nov).",
+  );
+});
+
+Deno.test("the return of a phone that was switched off reads like any other return", () => {
+  const text = recovery({ kind: "silent", alert_shutdown_at: "2026-11-09T11:33:00+00:00" });
+  assertEquals(text, recovery({ kind: "silent" }));
+  assertStringIncludes(text, "✅ phone back in contact: Mum's phone");
+});
+
+Deno.test("the battery line of every recovery message says when the phone is charging", () => {
+  for (
+    const kind of [
+      "silent", "stale_location", "location_off", "permission_lost", "battery_low",
+    ] as const
+  ) {
+    assertEquals(lastLine(recovery({ kind, device_charging: true })), "Battery: 60%, charging", kind);
+    for (const device_charging of [false, null]) {
+      assertEquals(lastLine(recovery({ kind, device_charging })), "Battery: 60%", kind);
+    }
+  }
+});
+
+Deno.test("the charging state goes only with the device's own level", () => {
+  // The level the alert was opened with is older than the charging state.
+  const charging = { kind: "silent", device_battery_pct: null, device_charging: true } as const;
+  assertEquals(lastLine(recovery(charging)), "Battery: 64%");
+  assertEquals(lastLine(recovery({ ...charging, alert_battery_pct: null })), "Battery: unknown");
+});
+
+Deno.test("the battery line of an opened message says nothing about charging", () => {
+  for (const kind of ["sos", "silent", "battery_low"] as const) {
+    assertEquals(lastLine(formatMessage(ctx({ kind, device_charging: true }), NOW)), "Battery: 64%");
+  }
+});
+
+Deno.test("a database without the low-battery migration gives the messages of before", () => {
+  // The functions are deployed first, so for a while the context has neither new field.
+  const old = ctx({ kind: "silent" });
+  delete old.device_charging;
+  delete old.alert_shutdown_at;
+  assertEquals(formatMessage(old, NOW), [
+    "⚠️ phone silent: Mum's phone",
+    "The phone has stopped checking in.",
+    "Last contact: 12:59 on 9 Nov",
+    "Last position: https://www.google.com/maps?q=41.38510,2.17340",
+    "Position from: 25 min ago (±12 m)",
+    "Battery: 64%",
+  ].join("\n"));
+  const back = { ...old, phase: "resolved", resolved_at: "2026-11-09T11:55:00+00:00" } as const;
+  assertEquals(lastLine(formatMessage(back, NOW)), "Battery: 60%");
 });
 
 // Curation messages. opened_at in ctx() is 11:40 UTC, which is 12:40 in Europe/Madrid.

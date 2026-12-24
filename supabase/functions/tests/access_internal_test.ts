@@ -29,7 +29,9 @@ const INTERNAL: [string, Record<string, unknown>][] = [
     p_device_id: ID, p_now: NOW, p_status: null, p_fcm_token: null, p_events: [], p_fixes: [],
   }],
   ["ingest_sos", { p_device_id: ID, p_now: NOW, p_events: [] }],
-  ["ingest_rules", { p_device_id: ID, p_now: NOW, p_has_status: false }],
+  ["ingest_rules", {
+    p_device_id: ID, p_now: NOW, p_has_status: false, p_battery_pct: null, p_charging: null,
+  }],
   ["set_mode_apply", { p_device_id: ID, p_action: "start", p_now: NOW }],
   ["watchdog_apply", { p_now: NOW }],
   ["watchdog_mark_ok", { p_now: NOW }],
@@ -41,9 +43,21 @@ const INTERNAL: [string, Record<string, unknown>][] = [
   ["announce_stray", { p_device_id: ID, p_package: "com.example.game", p_now: NOW }],
   ["curation_apply", { p_device_id: ID, p_now: NOW, p_curation: {} }],
   ["purge_curation", { p_now: NOW }],
+  ["cfg_battery_low_pct", {}],
+  ["cfg_battery_clear_pct", {}],
+  ["cfg_battery_confirm_min", {}],
+  ["cfg_battery_confirm_max", {}],
+  ["cfg_silent_shutdown", {}],
 ];
 
 const DB_URL = Deno.env.get("DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+
+/** The rows of a query for one column, through psql: the API does not show the catalog. */
+async function query(sql: string): Promise<string[]> {
+  const out = await new Deno.Command("psql", { args: [DB_URL, "-X", "-Atc", sql] }).output();
+  if (!out.success) throw new Error(`psql failed: ${new TextDecoder().decode(out.stderr)}`);
+  return new TextDecoder().decode(out.stdout).split("\n").filter(Boolean);
+}
 
 /**
  * The functions in `public` that a role may run, read from the catalog. The list above is kept
@@ -52,9 +66,7 @@ const DB_URL = Deno.env.get("DB_URL") ?? "postgresql://postgres:postgres@127.0.0
 async function executableBy(role: "anon" | "authenticated"): Promise<string[]> {
   const sql = "select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +
     `where n.nspname = 'public' and has_function_privilege('${role}', p.oid, 'execute') order by 1`;
-  const out = await new Deno.Command("psql", { args: [DB_URL, "-X", "-Atc", sql] }).output();
-  if (!out.success) throw new Error(`psql failed: ${new TextDecoder().decode(out.stderr)}`);
-  return new TextDecoder().decode(out.stdout).split("\n").filter(Boolean);
+  return await query(sql);
 }
 
 /**
@@ -92,6 +104,14 @@ it("no internal function can be called by a signed-in user, admin or not", async
       assertRefused((await client.rpc(fn, args)).error, fn, email);
     }
   }
+});
+
+it("no function is left behind in an older version", async () => {
+  // `create or replace` with other arguments adds a function beside the old one, which has to be
+  // dropped (low-battery design 6.3). The lists above cannot show it: it keeps its own `revoke`.
+  const sql = "select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +
+    "where n.nspname = 'public' group by 1 having count(*) > 1 order by 1";
+  assertEquals(await query(sql), []);
 });
 
 it("the service role can call them", async () => {

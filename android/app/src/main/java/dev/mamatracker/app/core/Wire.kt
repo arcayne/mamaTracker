@@ -17,6 +17,11 @@ data class StatusDto(
     val mode: String,
     @SerialName("app_version") val appVersion: String,
     @SerialName("rejected_count") val rejectedCount: Int,
+    /**
+     * True for two minutes after Android announced that the phone is switching off (low-battery design
+     * 6.1). Null at every other time, which leaves it out: it is never sent as `false`.
+     */
+    @SerialName("shutting_down") val shuttingDown: Boolean? = null,
 )
 
 @Serializable

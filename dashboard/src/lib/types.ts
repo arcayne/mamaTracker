@@ -1,6 +1,6 @@
 export type Mode = "normal" | "live";
 export type AlertKind =
-  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost"
+  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost" | "battery_low"
   | "stray" | "notification_access_lost" | "dnd_off";
 export type ModeAction = "start" | "extend" | "stop";
 

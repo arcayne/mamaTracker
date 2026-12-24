@@ -29,7 +29,7 @@ supabase db push
 
 `supabase link` and `supabase db push` may ask for the database password from section 1.
 
-Expected: it lists six migrations, `20261109000100_schema.sql` to `20261109000600_cron.sql`, asks for confirmation and ends with `Finished supabase db push.`
+Expected: it lists every file in `supabase/migrations/`, asks for confirmation and ends with `Finished supabase db push.`
 
 Do not run `supabase config push`. `supabase/config.toml` describes the local stack only.
 
@@ -266,6 +266,7 @@ Expected: `0`. The real device is created with `deno task create-device "<name>"
 
 - A new migration: `supabase db push`.
 - A changed function: `supabase functions deploy <name>`.
+- Both in one update: the order matters. Sections 11 and 12 give it for theirs, and they differ.
 - A new Telegram group or bot: update `.env.admin`, run `deno task telegram-test`, then run `(set -a; . ./.env.admin; set +a; supabase secrets set TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" TELEGRAM_CHAT_ID="$TELEGRAM_CHAT_ID")`.
 - A new cron secret: make one with `openssl rand -hex 32`, run `supabase secrets set CRON_SECRET=NEW-SECRET`, then in the SQL Editor `select vault.update_secret((select id from vault.secrets where name = 'cron_secret'), 'NEW-SECRET');`. Check as in section 7, delete the saved SQL Editor snippet, and clear the two commands from your shell history.
 - A lost or leaked device token: `deno task create-device --rotate`, then type the new token into the phone.
@@ -273,6 +274,8 @@ Expected: `0`. The real device is created with `deno task create-device "<name>"
 ## 11. Curation update (November 2026)
 
 This adds the curation tables and functions (`docs/curation/contract.md`) to the backend that is already running. The phone app in use keeps working throughout: it sends no curation data until its own update is installed.
+
+**If your backend has neither this update nor the one in section 12, do both together**, because `supabase db push` applies every migration that is missing. Deploy `ingest` and `watchdog` first and check that both answer (section 12, steps 1 and 2): they also work with the database as it is. Then run `supabase db push` once (step 3 there). It lists six files: the five in step 1 below, then `20261224000100_low_battery.sql`. Then do the checks of both sections: step 4 here, and steps 4 and 5 there.
 
 Deploy in this order: this section, then the dashboard, then the phone.
 
@@ -312,3 +315,48 @@ Deploy in this order: this section, then the dashboard, then the phone.
    Expected: the first result includes `purge-curation` at `23 3 * * *` beside the jobs that were there before. In the second, `last_ingest_at` is recent (within the last hour or so, and it moves on at the next check-in), `clearing` is `false` and `curation_at` is empty.
 
 5. Wait for the phone's next hourly check-in and confirm on the dashboard that a new location arrived. If none arrives within two hours, put the previous version of `ingest` back: check out the commit before this change, run `supabase functions deploy ingest`, and return to your branch. Leave `watchdog` as deployed. The five migrations can stay: they add to the database and the previous function ignores what they added.
+
+## 12. Low-battery update (December 2026)
+
+This adds three kinds of message to the backend that is already running: "battery low" when two check-ins in a row say 10% or less and neither reports that the phone is charging, "battery on charge or recovered" when that is over, and "phone switched off" in place of "phone silent" when the phone said that it was switching off. Every recovery message now also says when the phone is charging. The phone app in use keeps working throughout. "Battery low" works with it as it is. "Phone switched off" needs version 1.2.0 of the app: earlier versions never say that they are switching off.
+
+Deploy the functions first and apply the migration after them, the other way round from section 11. The migration starts the new rule at once, and the functions deployed before this update fail on a kind of alert they do not know: a "battery low" that opens before the new functions are live cannot be sent until they are. The new functions do no harm without the migration: they go on as before until it is applied.
+
+1. Deploy the two functions that changed. Both send messages and each carries its own copy of the wording.
+
+   ```bash
+   supabase functions deploy ingest
+   ```
+
+   ```bash
+   supabase functions deploy watchdog
+   ```
+
+2. Check that both answer, and that they still refuse a caller without their own credential:
+
+   ```bash
+   (set -a; . ./.env.admin; set +a; curl -s -X POST "$SUPABASE_URL/functions/v1/watchdog"; echo; curl -s -X POST "$SUPABASE_URL/functions/v1/ingest"; echo)
+   ```
+
+   Expected: `{"error":"unauthorized"}` twice. With any other answer, stop here and look at the function's log before you go on.
+
+3. Apply the new migration:
+
+   ```bash
+   supabase db push
+   ```
+
+   Expected: it lists only `20261224000100_low_battery.sql` and asks to confirm. If it fails while applying the file, nothing of it was applied. One possible cause is a request that was being answered at that very moment, so run it again. The other way round, a check-in being answered at that very moment can fail once, with `function public.ingest_rules(...) does not exist` in the log of `ingest`, and the phone sends it again by itself.
+
+4. In the SQL Editor, check the new columns and that the phone is still checking in:
+
+   ```sql
+   select name, last_ingest_at, last_battery_pct, last_charging, battery_low_since, shutdown_at
+     from public.devices;
+   ```
+
+   Expected: `last_ingest_at` is recent (within the last hour or so, and it moves on at the next check-in) and `shutdown_at` is empty. `battery_low_since` is empty too, unless the battery is very low at this moment.
+
+5. Wait for the phone's next hourly check-in and confirm on the dashboard that a new location arrived. If none arrives within two hours, put the previous version of `ingest` back: check out the commit before this change, run `supabase functions deploy ingest`, and return to your branch. Leave `watchdog` as deployed: it also sends the messages that the previous `ingest` cannot word. The migration can stay.
+
+The dashboard can be published again before or after this (`docs/deployment/dashboard.md`, section 7). Until then it shows the new alert as `battery_low` instead of "Battery low".
