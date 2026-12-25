@@ -237,3 +237,30 @@ test("a failed load is reported and Reload tries again", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect((await group("Strays (2)")).length).toBe(2);
 });
+
+test("an app that someone installed says where it came from, when the phone reported it", async () => {
+  const list: AppsData = {
+    apps: [
+      app({ package: "com.example.game", label: "Candy Game", installer: "com.android.vending" }),
+      app({ package: "com.example.quiz", label: "Quiz", installer: "com.example.store" }),
+      app({ package: "com.example.tool", label: "Tool", installer: "" }),
+      app({ package: "com.example.plain", label: "Plain", installer: null }),
+      app({ package: "com.example.old", label: "Old" }),
+      app({ package: "com.whatsapp", label: "WhatsApp", mark: "may_notify", installer: "com.android.vending" }),
+      app({ package: "com.vendor.store", label: "Store", system: true, installer: "" }),
+    ],
+    counts: {},
+  };
+  show({}, { apps: vi.fn(async () => list) });
+  const strays = await group("Strays (5)");
+  const line = (name: string) => strays.find((li) => within(li).queryByText(name))!;
+  expect(line("Candy Game")).toHaveTextContent("Installer: Play Store");
+  expect(line("Quiz")).toHaveTextContent("Installer: com.example.store");
+  expect(line("Tool")).toHaveTextContent("No installer on record");
+  for (const name of ["Plain", "Old"]) {
+    expect(line(name)).not.toHaveTextContent(/installer/i);
+  }
+  expect((await group("Her apps (1)"))[0]).toHaveTextContent("Installer: Play Store");
+  // An app that came with the phone has no installer worth a line.
+  expect((await group("Came with the phone (1)"))[0]).not.toHaveTextContent(/installer/i);
+});

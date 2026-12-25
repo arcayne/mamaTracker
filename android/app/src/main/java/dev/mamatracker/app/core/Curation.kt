@@ -4,7 +4,13 @@ import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 
 /** One app the phone reports. No label: labels are slow to read and are fetched only for a list that is sent. */
-data class InstalledApp(val pkg: String, val system: Boolean, val installedAtMs: Long?)
+data class InstalledApp(
+    val pkg: String,
+    val system: Boolean,
+    val installedAtMs: Long?,
+    /** As [AppListRules.installer] gives it: a package name, empty for none, null when not read. */
+    val installer: String? = null,
+)
 
 /** The curation side of a check-in, as the uploader sees it (docs/curation/contract.md, section 1). */
 interface CurationPort {
@@ -37,6 +43,28 @@ object AppListRules {
     private val pattern = Regex(PACKAGE)
 
     fun sendable(pkg: String): Boolean = pkg.length <= MAX_PACKAGE && pattern.matches(pkg)
+
+    /** Sent for an app that Android names no installer for: one put there by cable, for instance. */
+    const val NO_INSTALLER = ""
+
+    /**
+     * The installer of record as it is sent (curation contract, section 1): its package name,
+     * [NO_INSTALLER] when Android names none, and null, which is "not reported", when the read
+     * fails or gives a name the server would not take. It never throws, and it never costs an
+     * app its place in the list.
+     */
+    fun installer(read: () -> String?): String? {
+        val name = try {
+            read()
+        } catch (e: Exception) {
+            return null
+        }
+        return when {
+            name == null -> NO_INSTALLER
+            sendable(name) -> name
+            else -> null
+        }
+    }
 
     /**
      * Why the server would ignore this list, or null when it would take it. The whole list is
@@ -172,7 +200,7 @@ class CurationReporter(
         if (answer == null) return
         answeredWallMs = clocks.wallMs()
         sent.apps?.let { apps ->
-            store.put(APPS_FINGERPRINT, fingerprint(apps.map { Triple(it.pkg, it.system, it.installedAt) }))
+            store.put(APPS_FINGERPRINT, fingerprint(apps.map { Listed(it.pkg, it.system, it.installedAt, it.installer) }))
             store.put(APPS_SENT_AT, clocks.wallMs().toString())
         }
         val next = ClearingRules(answer.clearing, answer.marks)
@@ -199,10 +227,11 @@ class CurationReporter(
         if (!lookNow && !retry && elapsed - lastLookElapsedMs < Config.APPS_CHECK_MS) return null
         lookNow = false // before the list is read, so an app installed meanwhile asks for another look
         lastLookElapsedMs = elapsed
-        val apps = env.installed().sortedBy { it.pkg }.map { Triple(it.pkg, it.system, it.installedAtMs?.let(IsoTime::format)) }
+        val apps = env.installed().sortedBy { it.pkg }
+            .map { Listed(it.pkg, it.system, it.installedAtMs?.let(IsoTime::format), it.installer) }
         // A list the server would ignore is not sent: its answer would look like any other, and
         // the list would count as delivered. The checklist says why instead.
-        AppListRules.refusal(apps.map { it.first }, self)?.let { why ->
+        AppListRules.refusal(apps.map { it.pkg }, self)?.let { why ->
             onProblem("app list not sent: $why")
             return null
         }
@@ -214,8 +243,8 @@ class CurationReporter(
         // that comes too late is dropped whole, list and all.
         val labelsUntil = clocks.elapsedMs() + Config.LABELS_BUDGET_MS
         listsWithoutReply++
-        return apps.map { (pkg, system, installedAt) ->
-            AppDto(pkg, if (clocks.elapsedMs() < labelsUntil) env.label(pkg) else null, system, installedAt)
+        return apps.map { (pkg, system, installedAt, installer) ->
+            AppDto(pkg, if (clocks.elapsedMs() < labelsUntil) env.label(pkg) else null, system, installedAt, installer)
         }
     }
 
@@ -254,13 +283,17 @@ class CurationReporter(
         const val KEEP_DND_ON = "keep_dnd_on"
         const val PROBLEM = "problem"
 
+        /** What the fingerprint is made of: one app as it is sent, without its label. */
+        data class Listed(val pkg: String, val system: Boolean, val installedAt: String?, val installer: String?)
+
         /**
-         * Changes when an app comes or goes, or when an install time changes (an app removed and
-         * installed again). Labels are left out: a new name alone goes with the daily list.
+         * Changes when an app comes or goes, when an install time changes (an app removed and
+         * installed again), or when what is known of an installer changes. Labels are left out:
+         * a new name alone goes with the daily list.
          */
-        fun fingerprint(apps: List<Triple<String, Boolean, String?>>): String =
+        fun fingerprint(apps: List<Listed>): String =
             MessageDigest.getInstance("SHA-256")
-                .digest(apps.joinToString("\n") { (pkg, system, installedAt) -> "$pkg|$system|$installedAt" }.toByteArray())
+                .digest(apps.joinToString("\n") { "${it.pkg}|${it.system}|${it.installedAt}|${it.installer}" }.toByteArray())
                 .joinToString("") { "%02x".format(it) }
     }
 }

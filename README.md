@@ -2,17 +2,17 @@
 
 A small, self-hosted location tracker for one Android phone, with an SOS button.
 
-The phone reports where it is once an hour. A few people you choose (the "admins") see it on a private web page and get alerts in a Telegram group. The person carrying the phone knows about the tracking and agrees to it: the app shows a permanent notification and never hides.
+The phone reports where it is about once an hour, more often when its battery is low. A few people you choose (the "admins") see it on a private web page and get alerts in a Telegram group. The person carrying the phone knows about the tracking and agrees to it: the app shows a permanent notification and never hides.
 
 It was built to run on one phone for one family. Everything is yours to host: there is no shared server, no account with us, and no data leaves the services you set up.
 
 ## What it does
 
-- **Hourly location.** One location an hour, in the background, through deep sleep. After a restart it starts again by itself, at the first unlock if the phone has a screen lock.
+- **Hourly location.** One location an hour, or one every 15 minutes while the battery is at 20% or less, in the background, through deep sleep. After a restart it starts again by itself, at the first unlock if the phone has a screen lock.
 - **Live mode.** An admin can switch to one location a minute from the web page. It turns itself off after 30 minutes.
 - **SOS button.** Holding the button for 1.5 seconds alerts the admins on Telegram with the phone's position and turns live mode on.
 - **Call buttons.** One or two large buttons on the phone's screen that call a family contact.
-- **Alerts when tracking stops.** The admins are told if the phone has been silent for 2 hours, if its location is older than 3 hours, if location is switched off, or if the permission is lost. Silence never looks like "all fine".
+- **Alerts when tracking stops.** The admins are told if the phone has been silent for 2 hours, or for 5 minutes after it said it was switching off, if its location is older than 3 hours, if location is switched off, or if the permission is lost. They are also told when its battery reads 10% or less and the phone does not report that it is charging. Silence never looks like "all fine".
 - **Location history.** The web page shows each day's locations on a map. Locations are deleted after 30 days.
 
 The screen on the phone is deliberately plain: a status line, the SOS button and the call buttons. It always looks the same and never shows progress or errors. Its text is in Catalan (see [strings.xml](android/app/src/main/res/values/strings.xml) to change it). The admin side is in English.

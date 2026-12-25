@@ -28,9 +28,38 @@ Deno.test("an empty object reports nothing", () => {
 Deno.test("a valid snapshot is kept, with its times normalised", () => {
   const parsed = parseCuration({ apps: [app(SELF), app(GAME, { system: true })] }, NOW)!;
   assertEquals(parsed.apps, [
-    { package: SELF, label: "Label", system: false, installed_at: "2026-11-01T10:00:00.000Z" },
-    { package: GAME, label: "Label", system: true, installed_at: "2026-11-01T10:00:00.000Z" },
+    {
+      package: SELF, label: "Label", system: false, installed_at: "2026-11-01T10:00:00.000Z",
+      installer: null,
+    },
+    {
+      package: GAME, label: "Label", system: true, installed_at: "2026-11-01T10:00:00.000Z",
+      installer: null,
+    },
   ]);
+});
+
+Deno.test("an installer is kept as a package name, or as the empty string for none on record", () => {
+  const parsed = parseCuration({
+    apps: [
+      app(SELF, { installer: "" }),
+      app(GAME, { installer: "com.android.vending" }),
+      app("com.example.other", { installer: "store" }),
+    ],
+  }, NOW)!;
+  assertEquals(parsed.apps!.map((a) => a.installer), ["", "com.android.vending", "store"]);
+});
+
+Deno.test("an installer that cannot be used is not reported, and never refuses the snapshot", () => {
+  const odd: unknown[] = [
+    undefined, null, 7, true, {}, ["com.android.vending"], " ", "has space.app", "1bad",
+    "com.example.", "a".repeat(256),
+  ];
+  for (const installer of odd) {
+    const parsed = parseCuration({ apps: [app(SELF), app(GAME, { installer })] }, NOW)!;
+    assertEquals(parsed.apps!.length, 2);
+    assertEquals(parsed.apps![1].installer, null);
+  }
 });
 
 Deno.test("a package name with no dot is valid", () => {

@@ -29,6 +29,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import dev.mamatracker.app.core.Config
 import dev.mamatracker.app.core.Mode
+import dev.mamatracker.app.core.freshCadenceMs
 import dev.mamatracker.app.platform.Alarms
 import dev.mamatracker.app.platform.toSample
 import kotlinx.coroutines.CancellationException
@@ -107,6 +108,25 @@ class LocationService : Service() {
         }
     }
 
+    /**
+     * The phone is switching off: one last request (low-battery design 5.4). The power-off waits while
+     * the broadcast is held open, so the announcement lets go of it, and of the lock, after
+     * [Config.SWITCH_OFF_WAIT_MS] at the latest. It runs in the app's scope, not here, so the end of
+     * this service does not cut it short.
+     */
+    private val switchingOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val broadcast = goAsync()
+            val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mamatracker:switch-off")
+            lock.setReferenceCounted(false)
+            lock.acquire(Config.SWITCH_OFF_WAKE_LOCK_MS)
+            graph.announcement.start {
+                if (lock.isHeld) lock.release()
+                broadcast.finish()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         running = true
@@ -119,6 +139,12 @@ class LocationService : Service() {
         // Exported because the sender is a system process. Safe: no app can send MODE_CHANGED_ACTION.
         ContextCompat.registerReceiver(
             this, locationSwitch, IntentFilter(LocationManager.MODE_CHANGED_ACTION), ContextCompat.RECEIVER_EXPORTED,
+        )
+        // Exported for the same reason: only the system can send ACTION_SHUTDOWN, and only to a receiver
+        // registered at run time, as here.
+        ContextCompat.registerReceiver(
+            this, switchingOff, IntentFilter(Intent.ACTION_SHUTDOWN).apply { priority = Config.SWITCH_OFF_PRIORITY },
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -145,6 +171,7 @@ class LocationService : Service() {
         graph.mode.removeListener(modeListener)
         unregisterReceiver(locationSwitch)
         unregisterReceiver(appInstalled)
+        unregisterReceiver(switchingOff)
         if (liveOn) {
             fused.removeLocationUpdates(liveCallback)
             liveLock?.let { if (it.isHeld) it.release() }
@@ -208,7 +235,7 @@ class LocationService : Service() {
         fused.removeLocationUpdates(liveCallback)
         liveLoop?.cancel()
         liveLoop = null
-        Alarms.arm(this, Config.NORMAL_INTERVAL_MS)
+        Alarms.arm(this, freshCadenceMs { graph.status.batteryBand() })
         val lock = liveLock // released once the upload holds a lock of its own; a new live session takes its own
         liveLock = null
         scope.launch {

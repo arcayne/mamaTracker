@@ -1,7 +1,7 @@
 import { DISPLAY_LOCALE, DISPLAY_TIME_ZONE } from "./constants.ts";
 
 export type AlertKind =
-  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost"
+  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost" | "battery_low"
   | "stray" | "notification_access_lost" | "dnd_off";
 
 export interface Position {
@@ -11,7 +11,10 @@ export interface Position {
   time: string | null;
 }
 
-/** The JSON object returned by the SQL function `notification_context`. */
+/**
+ * The JSON object returned by the SQL function `notification_context`. The two optional fields are
+ * missing until the database has the low-battery migration, which is applied after the functions.
+ */
 export interface NotificationContext {
   phase: "opened" | "resolved";
   kind: AlertKind;
@@ -22,10 +25,20 @@ export interface NotificationContext {
   newest_position: Position | null;
   alert_battery_pct: number | null;
   device_battery_pct: number | null;
+  /** The charging state the phone last reported. */
+  device_charging?: boolean | null;
   last_contact_at: string | null;
+  /** Silent only: when the phone said it was switching off, if it did (low-battery design 6.4). */
+  alert_shutdown_at?: string | null;
   /** Stray only: the app's package, and its name on the phone if it is still known. */
   subject: string | null;
   subject_label: string | null;
+  /**
+   * Stray only: the app's installer of record. A package name, the empty string when Android
+   * names none, null when the phone did not report it. Left out by a database that does not
+   * have the column yet.
+   */
+  subject_installer?: string | null;
 }
 
 /** "5 min", "2 h 10 min", "1 d 3 h". Negative or tiny values read "less than a minute". */
@@ -64,9 +77,29 @@ function appName(c: NotificationContext): string {
     : c.subject;
 }
 
+const PLAY_STORE = "com.android.vending";
+/** Android's own installer, which is the installer of record for an app installed from a file. */
+const FILE_INSTALLERS = ["com.google.android.packageinstaller", "com.android.packageinstaller"];
+
+/**
+ * Where a new app came from, as one line, or none when the phone did not say. It states the
+ * installer of record and nothing more: an app from the Play Store is no more one of her apps
+ * than any other, so the line never reads as "this one is fine".
+ */
+function installerLine(c: NotificationContext): string[] {
+  const by = c.subject_installer;
+  if (by == null) return [];
+  if (by === "") return ["No installer on record, as when an app is put there by cable."];
+  if (by === PLAY_STORE) return ["Installed through the Play Store."];
+  if (FILE_INSTALLERS.includes(by)) {
+    return ["Installed from a file on the phone, not through the Play Store."];
+  }
+  return [`Installed by ${by}, not through the Play Store.`];
+}
+
 /** How one kind of alert is worded. */
 interface KindSpec {
-  title: string;
+  title: string | ((c: NotificationContext) => string);
   body: (c: NotificationContext) => string;
   /** Says nothing about where she is: the message carries no position link and no battery line. */
   plain?: true;
@@ -80,10 +113,15 @@ const OPENED: Record<AlertKind, KindSpec> = {
     body: (c) => `The help button was pressed at ${formatClock(c.opened_at)}.`,
   },
   silent: {
-    title: "⚠️ phone silent",
+    // The time comes from the alert, not from the device, which gave it up when the alert opened
+    // (low-battery design 6.4).
+    title: (c) => (c.alert_shutdown_at ? "📴 phone switched off" : "⚠️ phone silent"),
     body: (c) =>
-      "The phone has stopped checking in." +
-      (c.last_contact_at ? `\nLast contact: ${formatClock(c.last_contact_at)}` : ""),
+      c.alert_shutdown_at
+        ? "The phone said it was switching off or restarting at " +
+          `${formatClock(c.alert_shutdown_at)} and has not been in contact since.`
+        : "The phone has stopped checking in." +
+          (c.last_contact_at ? `\nLast contact: ${formatClock(c.last_contact_at)}` : ""),
   },
   stale_location: {
     title: "⚠️ location not updating",
@@ -99,13 +137,24 @@ const OPENED: Record<AlertKind, KindSpec> = {
     body: (c) =>
       `The app no longer has full location permission. Noticed at ${formatClock(c.opened_at)}.`,
   },
+  battery_low: {
+    title: "🪫 battery low",
+    // The alert always has a level: it opens only on a reading that has one. The text says what
+    // the phone reports, not what is true of the charger (low-battery design 2 and 6.5).
+    body: (c) =>
+      `The battery reads ${c.alert_battery_pct}% and the phone does not report that it is ` +
+      `charging. Noticed at ${formatClock(c.opened_at)}.`,
+  },
   stray: {
     plain: true,
     storedClosed: true,
     title: "📦 new app installed",
     body: (c) =>
-      `${appName(c)} appeared on the phone at ${formatClock(c.opened_at)}.\n` +
-      "It is not one of her apps. Mark it or remove it.",
+      [
+        `${appName(c)} appeared on the phone at ${formatClock(c.opened_at)}.`,
+        ...installerLine(c),
+        "It is not one of her apps. Mark it or remove it.",
+      ].join("\n"),
   },
   notification_access_lost: {
     plain: true,
@@ -130,6 +179,7 @@ const RESOLVED_TITLE: Record<Exclude<AlertKind, "sos">, string> = {
   stale_location: "✅ location updating again",
   location_off: "✅ location switched back on",
   permission_lost: "✅ location permission restored",
+  battery_low: "✅ battery on charge or recovered",
   stray: "✅ app dealt with",
   notification_access_lost: "✅ notification access restored",
   dnd_off: "✅ Do Not Disturb back on",
@@ -143,15 +193,16 @@ function positionLines(p: Position | null, now: Date): string[] {
   return [`Last position: ${link}`, `Position from: ${age}${accuracy}`];
 }
 
-function batteryLine(pct: number | null): string {
-  return pct == null ? "Battery: unknown" : `Battery: ${pct}%`;
+function batteryLine(pct: number | null, charging = false): string {
+  return pct == null ? "Battery: unknown" : `Battery: ${pct}%${charging ? ", charging" : ""}`;
 }
 
 export function formatMessage(c: NotificationContext, now: Date): string {
   const spec = OPENED[c.kind];
   const lines: string[] = [];
   if (c.phase === "opened") {
-    lines.push(`${spec.title}: ${c.device_name}`, spec.body(c));
+    const title = typeof spec.title === "string" ? spec.title : spec.title(c);
+    lines.push(`${title}: ${c.device_name}`, spec.body(c));
     if (!spec.plain) {
       lines.push(...positionLines(c.alert_position ?? c.newest_position, now));
       lines.push(batteryLine(c.alert_battery_pct ?? c.device_battery_pct));
@@ -173,7 +224,10 @@ export function formatMessage(c: NotificationContext, now: Date): string {
     );
     if (!spec.plain) {
       lines.push(...positionLines(c.newest_position ?? c.alert_position, now));
-      lines.push(batteryLine(c.device_battery_pct ?? c.alert_battery_pct));
+      // Without the charging state, a phone back on its charger at a few percent would read as
+      // nearly empty. It belongs to the device's own level, never to the older one of the alert.
+      const charging = c.device_battery_pct != null && c.device_charging === true;
+      lines.push(batteryLine(c.device_battery_pct ?? c.alert_battery_pct, charging));
     }
   }
   return lines.join("\n");

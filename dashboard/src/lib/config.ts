@@ -28,5 +28,11 @@ export const SELF_PACKAGE = "dev.mamatracker.app";
 export const CURATION_QUIET_MS = 3 * HOUR;
 /** The last curation block is this much newer than the last app list: the list stopped arriving. */
 export const APPS_STALE_MS = 2 * DAY;
+/** The Play Store, as the installer of record of an app. */
+export const PLAY_STORE_PACKAGE = "com.android.vending";
+/** Android's own installer: the installer of record of an app installed from a file. */
+export const FILE_INSTALLER_PACKAGES = [
+  "com.google.android.packageinstaller", "com.android.packageinstaller",
+];
 /** Notification counts are added up over this many days, today included. */
 export const COUNT_DAYS = 7;

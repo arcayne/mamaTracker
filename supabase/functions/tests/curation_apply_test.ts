@@ -154,6 +154,92 @@ it("a stray installed again between two snapshots is announced, though it never 
   assertEquals(same.notification_ids, []);
 });
 
+// The installer of record (curation contract, section 1)
+
+const installerOf = async (id: string, pkg = GAME) =>
+  (await getApps(id)).find((a) => a.package === pkg)!.installer;
+
+it("the installer the phone names is stored: a package, or the empty string for none on record", async () => {
+  const id = await withBaseline(
+    app(GAME, { installer: "com.android.vending" }),
+    app(OTHER, { installer: "" }),
+    "com.example.third",
+  );
+  assertEquals(await installerOf(id), "com.android.vending");
+  assertEquals(await installerOf(id, OTHER), "");
+  assertEquals(await installerOf(id, "com.example.third"), null);
+});
+
+it("a snapshot that does not report the installer keeps the one already known", async () => {
+  const id = await withBaseline(app(GAME, { installed_at: at(-HOUR), installer: "com.android.vending" }));
+  await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: at(-HOUR) })) });
+  assertEquals(await installerOf(id), "com.android.vending");
+  await apply(id, at(2 * HOUR), { apps: snapshot(app(GAME, { installed_at: at(-HOUR), installer: null })) });
+  assertEquals(await installerOf(id), "com.android.vending");
+  // Nor does a snapshot that cannot say when it was installed.
+  await apply(id, at(3 * HOUR), { apps: snapshot(GAME) });
+  assertEquals(await installerOf(id), "com.android.vending");
+});
+
+it("an installer reported for apps already known fills them in and announces nothing", async () => {
+  // The first list from a build of the phone's app that reports installers.
+  const id = await withBaseline(app(GAME, { installed_at: at(-HOUR) }), OTHER);
+  const out = await apply(id, at(HOUR), {
+    apps: snapshot(
+      app(GAME, { installed_at: at(-HOUR), installer: "com.android.vending" }),
+      app(OTHER, { installer: "" }),
+    ),
+  });
+  assertEquals(out.notification_ids, []);
+  assertEquals(await announced(id), []);
+  assertEquals([await installerOf(id), await installerOf(id, OTHER)], ["com.android.vending", ""]);
+});
+
+it("a changed installer alone is not a new install", async () => {
+  const id = await withBaseline();
+  const first = app(GAME, { installed_at: at(30 * MIN), installer: "com.android.vending" });
+  assertEquals((await apply(id, at(HOUR), { apps: snapshot(first) })).notification_ids.length, 1);
+  const out = await apply(id, at(2 * HOUR), {
+    apps: snapshot({ ...first, installer: "com.example.store" }),
+  });
+  assertEquals(out.notification_ids, []);
+  assertEquals(await installerOf(id), "com.example.store");
+  assertEquals(await announced(id), [GAME]);
+});
+
+it("only another install time drops a stored installer", async () => {
+  const id = await withBaseline(
+    app(GAME, { installed_at: "2026-11-09T12:30:07.250Z", installer: "com.android.vending" }),
+    app(OTHER, { installer: "com.example.store" }),
+  );
+  // The same second with another fraction is the same install.
+  await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: "2026-11-09T12:30:07Z" }), OTHER) });
+  assertEquals(await installerOf(id), "com.android.vending");
+  // An install time learnt only now says nothing about a new install either.
+  await apply(id, at(2 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: "2026-11-09T12:30:07Z" }), app(OTHER, { installed_at: at(-HOUR) })),
+  });
+  assertEquals(await installerOf(id, OTHER), "com.example.store");
+});
+
+it("an app installed anew with no installer reported loses the one it had", async () => {
+  // Otherwise the message about the new install would name whoever installed the old one.
+  const id = await withBaseline();
+  await apply(id, at(HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(30 * MIN), installer: "com.android.vending" })),
+  });
+  const again = await apply(id, at(3 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(2 * HOUR + 30 * MIN) })),
+  });
+  assertEquals(again.notification_ids.length, 1);
+  assertEquals(await installerOf(id), null);
+  // And one that is reported with the new install replaces it.
+  await apply(id, at(5 * HOUR), {
+    apps: snapshot(app(GAME, { installed_at: at(4 * HOUR + 30 * MIN), installer: "" })),
+  });
+  assertEquals(await installerOf(id), "");
+});
+
 it("a snapshot without an install time does not erase the one already known", async () => {
   const id = await withBaseline();
   await apply(id, at(HOUR), { apps: snapshot(app(GAME, { installed_at: at(30 * MIN) })) });

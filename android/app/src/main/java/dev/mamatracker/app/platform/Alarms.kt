@@ -6,12 +6,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import dev.mamatracker.app.App
 import dev.mamatracker.app.LocationService
-import dev.mamatracker.app.core.Config
+import dev.mamatracker.app.core.freshCadenceMs
 
 /**
  * The hourly exact alarm (spec 5.2), as the spike ran it. Used only for intervals of 15 minutes
  * or more: on her phone OxygenOS moves exact alarms onto a 5-minute grid (docs/device-notes.md).
+ *
+ * The one exception is the 5-minute re-check of a very low battery (low-battery design 5.3). It is
+ * safe on that grid because nothing depends on when it comes: it only brings the server a second
+ * reading sooner, and if it comes too early to count as one, the next 15-minute tick does instead.
  */
 object Alarms {
     fun arm(context: Context, delayMs: Long) {
@@ -33,8 +38,9 @@ object Alarms {
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // Re-arm first, as the spike did: if the start below is refused, the chain still goes on.
-        // The tick re-arms over this one at its end (15 or 60 minutes).
-        Alarms.arm(context, Config.NORMAL_INTERVAL_MS)
+        // The tick re-arms over this one at its end (5, 15 or 60 minutes). The app's objects are
+        // reached inside the reading, so that nothing about them can keep the alarm from being armed.
+        Alarms.arm(context, freshCadenceMs { App.graph(context).status.batteryBand() })
         LocationService.send(context, LocationService.ACTION_TICK)
     }
 }

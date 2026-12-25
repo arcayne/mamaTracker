@@ -1,5 +1,6 @@
 import {
-  APPS_STALE_MS, CURATION_QUIET_MS, POLL_LIVE_MS, POLL_NORMAL_MS, SELF_PACKAGE, WATCHDOG_STALE_MS,
+  APPS_STALE_MS, CURATION_QUIET_MS, FILE_INSTALLER_PACKAGES, PLAY_STORE_PACKAGE, POLL_LIVE_MS,
+  POLL_NORMAL_MS, SELF_PACKAGE, WATCHDOG_STALE_MS,
 } from "./config";
 import type {
   Alert, AlertKind, AppRow, AppsData, CurationState, Device, HomeData, SetModeResult,
@@ -66,6 +67,7 @@ const KINDS: Record<AlertKind, KindFacts> = {
   stale_location: { label: "Location is old" },
   location_off: { label: "Location switched off" },
   permission_lost: { label: "Location permission lost" },
+  battery_low: { label: "Battery low" },
   stray: { label: "New app installed", curation: true },
   notification_access_lost: { label: "Notification access lost", curation: true },
   dnd_off: { label: "Do Not Disturb is off", curation: true },
@@ -129,6 +131,20 @@ export interface AppGroups {
   hers: AppRow[];
   /** Came with the phone. */
   system: AppRow[];
+}
+
+/**
+ * An app's installer of record, for its line on the Apps tab, or null when there is nothing to
+ * say: the phone has not reported it, or the backend does not have the column yet. It names the
+ * installer and claims no more: the record is of whoever installed or last updated the app, and
+ * an app whose installer is the Play Store can be a stray like any other.
+ */
+export function installerText(installer: string | null | undefined): string | null {
+  if (installer == null) return null;
+  if (installer === "") return "No installer on record";
+  if (installer === PLAY_STORE_PACKAGE) return "Installer: Play Store";
+  if (FILE_INSTALLER_PACKAGES.includes(installer)) return "Installer: Android's own, from a file";
+  return `Installer: ${installer}`;
 }
 
 /** One collator for every comparison of names: far cheaper than `localeCompare` in a sort. */

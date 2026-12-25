@@ -1,6 +1,6 @@
 export type Mode = "normal" | "live";
 export type AlertKind =
-  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost"
+  | "sos" | "silent" | "stale_location" | "location_off" | "permission_lost" | "battery_low"
   | "stray" | "notification_access_lost" | "dnd_off";
 export type ModeAction = "start" | "extend" | "stop";
 
@@ -77,6 +77,11 @@ export interface AppRow {
   installed_at: string | null;
   first_seen_at: string;
   mark: Mark | null;
+  /**
+   * The installer of record as Android names it: a package, or the empty string when it names
+   * none. Null when the phone has not reported it; missing from a backend one update behind.
+   */
+  installer?: string | null;
 }
 
 export interface AppsData {

@@ -11,8 +11,8 @@ A full check-in (one that has a `status` object) may carry one more top-level fi
 ```json
 "curation": {
   "apps": [
-    { "package": "dev.mamatracker.app", "label": "Seguiment", "system": false, "installed_at": "2026-11-29T10:00:00Z" },
-    { "package": "com.whatsapp", "label": "WhatsApp", "system": false, "installed_at": "2025-03-02T18:21:07Z" }
+    { "package": "dev.mamatracker.app", "label": "Seguiment", "system": false, "installed_at": "2026-11-29T10:00:00Z", "installer": "" },
+    { "package": "com.whatsapp", "label": "WhatsApp", "system": false, "installed_at": "2025-03-02T18:21:07Z", "installer": "com.android.vending" }
   ],
   "notification_counts": [
     { "package": "com.whatsapp", "day": "2026-12-01", "count": 14 }
@@ -24,11 +24,12 @@ A full check-in (one that has a `status` object) may carry one more top-level fi
 
 | Field | Rule |
 |---|---|
-| `apps` | A **full** snapshot of the apps the phone reports, or absent when nothing changed: no app has come or gone and no install time is different. It must include Seguiment's own package; a snapshot without it is ignored. At most 2000 apps. One app with a bad package name or a `system` that is not a boolean makes the server ignore the whole snapshot. |
+| `apps` | A **full** snapshot of the apps the phone reports, or absent when nothing changed: no app has come or gone, and no install time or installer is different. It must include Seguiment's own package; a snapshot without it is ignored. At most 2000 apps. One app with a bad package name or a `system` that is not a boolean makes the server ignore the whole snapshot. |
 | `apps[].package` | Letters, digits, `_` and `.`, starting with a letter, at most 255 characters. |
 | `apps[].label` | The app's name on the phone. The server keeps the first 100 characters and repairs what it cannot store. Blank or missing becomes the package. |
 | `apps[].system` | `true` for an app that came with the phone. Such an app is never a stray. |
 | `apps[].installed_at` | The time the app was first installed, as the system reports it (it does not change when the app is updated). ISO 8601 with a zone and seconds, or `null`. The server uses it to tell a new install from an update, so send it whenever the system gives it, and send the same value every time. The server compares it to the whole second, so a fraction of a second may be there or not. A `null` keeps the time the server already has. |
+| `apps[].installer` | Optional. The app's installer of record, as the system names it: a package name under the rule for `apps[].package`, such as `com.android.vending` for the Play Store, or the empty string when the system names none, as for an app put on the phone by cable. It is the record of whoever installed the app or last updated it, so it can change while the app stays. Left out or `null` means "not reported" and keeps what the server already has. Anything else is read as "not reported" and never makes the server ignore the snapshot. Sent from version 1.2.0 of the phone app. |
 | `notification_counts` | Running totals: for each app and each of the phone's local days, how many notifications it has posted so far that day. Resend today's and yesterday's totals with every block; the server keeps the larger value. A flawed row is dropped alone. Days more than 40 back or 2 ahead are dropped. A count may be at most 1,000,000, and only the first 5000 rows of a request are read. |
 | `dnd_on` | `true`, `false`, or `null` when unknown. Send `false` when it is off and stays off: the phone was not asked to switch it back on, could not, or tried and failed. |
 | `notification_access` | `true`, `false`, or `null` when unknown. |
@@ -65,6 +66,7 @@ Rules the phone must follow:
 
 - **First snapshot:** recorded as the baseline. Nothing is announced.
 - **Later snapshots:** an app that someone installed, that has no mark, and that is new or was installed anew, is announced. "Installed anew" means its install time differs from the one stored; when either time is unknown, it means the app has come back after being gone for more than a day. An announcement is one Telegram message, and one `stray` row in `alerts` that records it. That row is stored already closed. At most five announcements per snapshot; the rest are recorded as strays without a message.
+- **The installer** is stored with the app, and the announcement says it in one line: installed through the Play Store, from a file on the phone (the system's own installer), by another named package, or with no installer on record. The line states the installer of record and judges nothing: an app from the Play Store is announced like any other. When the phone did not report an installer, the message has no such line. A changed installer alone announces nothing; the dashboard shows the latest one, which after an update through another installer is no longer the one the announcement named. A snapshot that does not report an installer keeps the one stored, unless the install time has changed: the app was then installed anew, and the installer it had before is dropped.
 - **An app missing from a snapshot** is marked removed. Nothing is sent. If it comes back with the same install time it was only being updated, and it is not announced again. Its row and its mark are deleted 30 days after it left.
 - **`dnd_on: false`** opens a `dnd_off` alert and one message, but only once Do Not Disturb has been reported on at least once. **`notification_access: false`** does the same with `notification_access_lost`. Both close without a message when the state is reported good again.
 - **Counts** older than 30 days are deleted nightly.
@@ -75,7 +77,7 @@ Rules the phone must follow:
 
 | Source | Columns |
 |---|---|
-| `apps` | `device_id`, `package`, `label`, `system`, `installed_at`, `first_seen_at`, `last_seen_at`, `removed_at`, `mark`, `marked_at`, `marked_by` |
+| `apps` | `device_id`, `package`, `label`, `system`, `installed_at`, `installer`, `first_seen_at`, `last_seen_at`, `removed_at`, `mark`, `marked_at`, `marked_by` |
 | `notification_counts` | `device_id`, `package`, `day`, `count` |
 | `devices` (name the columns; `select *` is refused) | the v1 columns, plus `curation_at`, `apps_at`, `dnd_on`, `dnd_seen_on_at`, `notification_access`, `notification_access_seen_at`, `clearing` |
 | `alerts` | the v1 columns, plus `subject` (the package of a `stray` alert) |
@@ -85,6 +87,7 @@ How to read them:
 - An app is **installed** when `removed_at` is null.
 - An installed app is a **stray** when `system` is false and `mark` is null. Seguiment's own row (`dev.mamatracker.app`) is never one.
 - An installed app that came with the phone (`system` true) with no mark is **left alone**.
+- `installer` is a package name, the empty string when the system names no installer, or null when the phone has not reported it. A backend one update behind has no such column; the dashboard then reads the list without it.
 - `apps_at` null means the phone has sent no snapshot yet. `curation_at` is the last time any block was stored.
 - `dnd_on` and `notification_access` are null until the phone reports them.
 - `alerts.kind` has three new values, and each needs a label. `notification_access_lost` and `dnd_off` behave like the v1 condition kinds: open until the state is good again; their rows hold no position and no battery level. A `stray` row is always closed, so it shows in the alerts log and never among the open alerts. **Which apps are strays now is read from `apps`, not from `alerts`.**
@@ -108,16 +111,17 @@ What the dashboard must make plain to the admin:
 
 ## 4. Order of deployment
 
-Backend first (both `ingest` and `watchdog`, as `docs/deployment/backend.md` section 11 describes), then the dashboard, then the phone. Version 1.0.1 of the phone app sends no `curation` block and is unaffected by the backend change. Version 1.1.0 is the first that sends one.
+Backend first (both `ingest` and `watchdog`, as `docs/deployment/backend.md` section 11 describes), then the dashboard, then the phone. Version 1.0.1 of the phone app sends no `curation` block and is unaffected by the backend change. Version 1.1.0 is the first that sends one. Version 1.2.0 adds `apps[].installer`; a backend that does not know the field ignores it, and takes it from the daily snapshot once it has been updated (`docs/deployment/backend.md`, section 12).
 
 ## 5. The phone app
 
-What version 1.1.0 does where the rules above leave a choice. After it is installed, an admin gives it notification access by hand (row 11 of its setup checklist); until then it reports the apps and Do Not Disturb, and counts and clears nothing.
+What the phone app does where the rules above leave a choice, from version 1.1.0 on; what version 1.2.0 added says so. After it is installed, an admin gives it notification access by hand (row 11 of its setup checklist); until then it reports the apps and Do Not Disturb, and counts and clears nothing.
 
 - **How often it sends a block.** One with every upload cycle that sends anything besides an SOS: in normal mode once an hour, in live mode once a minute. A cycle that has more locations to send than fit in one request sends the block with the first of them only. This is how the app reads rule 1 of section 1.
 - **Which apps it reports.** Every app that someone installed, and each app that came with the phone and has an icon in the launcher. An app that came with the phone and has no icon (a system service) is not in the list and cannot be marked. A later version may report more of the apps that came with the phone, which announces nothing; it must never report fewer or more of the apps that someone installed (section 1, rule 2).
+- **Where an app came from** (from version 1.2.0). For each app it asks the system for the installer of record and sends its package name, or the empty string when the system names none. An installer it cannot read, or whose name the server would not take, is left out for that app; the app stays in the list.
 - **Seeing the apps.** It holds Android's `QUERY_ALL_PACKAGES` permission. Without it Android would hand over a short list that still contains Seguiment, and the server would take that for the whole phone.
-- **When it sends the list.** When an app has come or gone or an install time has changed, and every 20 hours whatever happened. It looks at the installed apps at most every 15 minutes, and at once when an app is installed while its tracking service is running. A list the server did not answer goes again at the next look; a list whose request never came back (no network, for example) goes again with the next check-in, three times at most. A list the server would ignore (Seguiment missing from it, more than 2000 apps, or a package name outside the pattern of section 1) is not sent at all: the answer would not say that it was ignored, and the app would count it as delivered. The setup checklist says why instead. It spends at most two seconds reading the apps' names; on a slow day the apps left over are sent without one and show under their package until the next list.
+- **When it sends the list.** When an app has come or gone, or an install time or an installer has changed, and every 20 hours whatever happened. The first list after an update to version 1.2.0 therefore goes at once and carries the installer of every app already on the phone. It looks at the installed apps at most every 15 minutes, and at once when an app is installed while its tracking service is running. A list the server did not answer goes again at the next look; a list whose request never came back (no network, for example) goes again with the next check-in, three times at most. A list the server would ignore (Seguiment missing from it, more than 2000 apps, or a package name outside the pattern of section 1) is not sent at all: the answer would not say that it was ignored, and the app would count it as delivered. The setup checklist says why instead. It spends at most two seconds reading the apps' names; on a slow day the apps left over are sent without one and show under their package until the next list.
 - **What it counts.** Each time an app asks for attention: a new notification, or a change to a showing one that may sound again. Not counted: an ongoing notification (a download, a call in progress, a music player), the summary line of a group, and a silent change. A notification is counted before it is cleared. Notifications of apps that are not in the list are counted and sent too; the dashboard shows only the apps in the list.
 - **What it clears.** What section 1 says, and never an ongoing notification: Android does not let it. When the switch or a mark changes, what is already showing is judged again.
 - **Do Not Disturb.** "On" means any setting other than "all notifications get through". The app switches it back on only when an admin has ticked "Keep it on" on row 12 of its setup checklist, a box that can be ticked only while Do Not Disturb is on. Having seen it on decides nothing: a schedule or one tap by accident must not leave the phone silent for good. With the box ticked it asks for it back whenever it finds it off, the moment it is switched off and at every check-in, and sends `dnd_on: false` only when it is still off half a second after asking. With the box unticked it reports what it finds, and the server tells the admins once it has been reported on before. To leave it off for a while, untick the box. Without notification access the app cannot ask.

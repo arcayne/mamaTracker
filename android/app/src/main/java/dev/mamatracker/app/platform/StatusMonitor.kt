@@ -2,6 +2,8 @@ package dev.mamatracker.app.platform
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.BatteryManager
@@ -9,13 +11,40 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import dev.mamatracker.app.BuildConfig
+import dev.mamatracker.app.core.BatteryBand
 import dev.mamatracker.app.core.Mode
 import dev.mamatracker.app.core.PhoneState
 import dev.mamatracker.app.core.StatusDto
 import dev.mamatracker.app.core.UploaderEnv
+import dev.mamatracker.app.core.batteryBand
+import dev.mamatracker.app.core.chargingFrom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Whether the phone is charging, by the battery's own word (low-battery design 2). Android gives
+ * that word in two places, asked in turn: the battery property, then the last battery broadcast.
+ * `isCharging`, which follows a charger by up to 15 minutes, is used only when neither says
+ * anything. Null when nothing could be read; it never throws ([chargingFrom]).
+ */
+internal fun chargingNow(context: Context): Boolean? {
+    val battery = context.getSystemService(BatteryManager::class.java)
+    return chargingFrom(
+        listOf(
+            { battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS) },
+            { lastBroadcastStatus(context) },
+        ),
+    ) { battery.isCharging }
+}
+
+/** The status in the last battery broadcast, which Android keeps for anyone who asks. Null when there is none. */
+private fun lastBroadcastStatus(context: Context): Int? =
+    // No receiver: this only reads the broadcast Android holds. The flag is asked for by the
+    // library call and means nothing without one.
+    ContextCompat.registerReceiver(
+        context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+    )?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
 
 /** Reads the status snapshot on demand (spec 5.1, `StatusMonitor`). */
 class StatusMonitor(
@@ -31,7 +60,9 @@ class StatusMonitor(
         context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             .takeIf { it in 0..100 }
 
-    fun charging(): Boolean = context.getSystemService(BatteryManager::class.java).isCharging
+    fun charging(): Boolean? = chargingNow(context)
+
+    fun batteryBand(): BatteryBand = batteryBand(batteryPct())
 
     fun locationEnabled(): Boolean = context.getSystemService(LocationManager::class.java).isLocationEnabled
 

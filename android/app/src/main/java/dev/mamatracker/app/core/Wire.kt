@@ -17,6 +17,11 @@ data class StatusDto(
     val mode: String,
     @SerialName("app_version") val appVersion: String,
     @SerialName("rejected_count") val rejectedCount: Int,
+    /**
+     * True for two minutes after Android announced that the phone is switching off (low-battery design
+     * 6.1). Null at every other time, which leaves it out: it is never sent as `false`.
+     */
+    @SerialName("shutting_down") val shuttingDown: Boolean? = null,
 )
 
 @Serializable
@@ -65,6 +70,11 @@ data class AppDto(
     val system: Boolean,
     /** The first install, the same string every time: the server compares it to tell a new install from an update. */
     @SerialName("installed_at") val installedAt: String?,
+    /**
+     * The installer of record: a package name, or the empty string when Android names none. Null,
+     * which is left out, means the phone did not read it.
+     */
+    val installer: String? = null,
 )
 
 /** A running total: the notifications one app has posted so far on one of the phone's local days. */

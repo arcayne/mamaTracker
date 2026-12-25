@@ -64,6 +64,21 @@ it("an app's mark comes from a fixed set", async () => {
   must(await admin.from("apps").insert({ ...row, mark: "silent" }).select("package"));
 });
 
+it("an installer is a text of at most 255 characters, or empty, or missing", async () => {
+  const id = await freshDevice();
+  const row = (pkg: string, installer: string | null) => ({
+    device_id: id, package: pkg, label: pkg, system: false, installer,
+    first_seen_at: now(), last_seen_at: now(),
+  });
+  assert((await admin.from("apps").insert(row("com.example.long", "a".repeat(256)))).error);
+  must(
+    await admin.from("apps").insert([
+      row("com.example.max", "a".repeat(255)), row("com.example.none", ""),
+      row("com.example.unknown", null),
+    ]).select("package"),
+  );
+});
+
 it("a notification count cannot be negative", async () => {
   const id = await freshDevice();
   const row = { device_id: id, package: "com.example.game", day: "2026-11-09" };
@@ -76,7 +91,7 @@ it("notification_context names the app of a stray alert, and nothing for other k
   must(
     await admin.from("apps").insert({
       device_id: id, package: "com.example.game", label: "Candy Game", system: false,
-      first_seen_at: now(), last_seen_at: now(),
+      installer: "com.android.vending", first_seen_at: now(), last_seen_at: now(),
     }).select("package"),
   );
   const alerts = must(
@@ -97,8 +112,14 @@ it("notification_context names the app of a stray alert, and nothing for other k
     return must(await admin.rpc("notification_context", { p_id: n.id })) as Record<string, unknown>;
   };
   const strayCtx = await context("stray");
-  assertEquals([strayCtx.subject, strayCtx.subject_label], ["com.example.game", "Candy Game"]);
+  assertEquals(
+    [strayCtx.subject, strayCtx.subject_label, strayCtx.subject_installer],
+    ["com.example.game", "Candy Game", "com.android.vending"],
+  );
   const silentCtx = await context("silent");
-  assertEquals([silentCtx.subject, silentCtx.subject_label], [null, null]);
+  assertEquals(
+    [silentCtx.subject, silentCtx.subject_label, silentCtx.subject_installer],
+    [null, null, null],
+  );
   assertEquals(silentCtx.device_name, "Mum's phone");
 });

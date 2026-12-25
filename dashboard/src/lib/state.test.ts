@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { alert, app, at, curation, device, home, NOW } from "../test/fakes";
 import {
-  alertLabel, appListGap, applyModeResult, curationQuiet, groupApps, isCurationKind, isLive,
-  isStray, keepCuration, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
+  alertLabel, appListGap, applyModeResult, curationQuiet, groupApps, installerText, isCurationKind,
+  isLive, isStray, keepCuration, pollIntervalMs, remainingSeconds, waitingForPhone, watchdogStopped,
 } from "./state";
 import { DAY, HOUR, MIN } from "./time";
 
@@ -67,6 +67,7 @@ test("every alert kind has a plain label", () => {
   expect(alertLabel("stale_location")).toBe("Location is old");
   expect(alertLabel("location_off")).toBe("Location switched off");
   expect(alertLabel("permission_lost")).toBe("Location permission lost");
+  expect(alertLabel("battery_low")).toBe("Battery low");
   expect(alertLabel("stray")).toBe("New app installed");
   expect(alertLabel("notification_access_lost")).toBe("Notification access lost");
   expect(alertLabel("dnd_off")).toBe("Do Not Disturb is off");
@@ -97,8 +98,8 @@ test("a stray is an app that someone installed and nobody has marked", () => {
 test("the three curation kinds are told from the tracking ones", () => {
   expect(["stray", "notification_access_lost", "dnd_off"].map((k) => isCurationKind(k as never)))
     .toEqual([true, true, true]);
-  expect(["sos", "silent", "stale_location", "location_off", "permission_lost"]
-    .map((k) => isCurationKind(k as never))).toEqual([false, false, false, false, false]);
+  expect(["sos", "silent", "stale_location", "location_off", "permission_lost", "battery_low"]
+    .map((k) => isCurationKind(k as never))).toEqual([false, false, false, false, false, false]);
 });
 
 test("a kind this build does not know is shown by its name and breaks nothing", () => {
@@ -182,4 +183,16 @@ test("a curation read that worked, or a backend without curation, replaces what 
   expect(keepCuration(fresh, shown)).toBe(fresh);
   const without = home({ curation: null });
   expect(keepCuration(without, shown)).toBe(without);
+});
+
+test("where an app came from, in the words of the Apps tab", () => {
+  expect(installerText("com.android.vending")).toBe("Installer: Play Store");
+  expect(installerText("com.google.android.packageinstaller")).toBe("Installer: Android's own, from a file");
+  expect(installerText("com.android.packageinstaller")).toBe("Installer: Android's own, from a file");
+  expect(installerText("com.example.store")).toBe("Installer: com.example.store");
+  // The empty string is the phone saying that Android names no installer.
+  expect(installerText("")).toBe("No installer on record");
+  // Not reported by the phone, or a backend that does not have the column: nothing is said.
+  expect(installerText(null)).toBeNull();
+  expect(installerText(undefined)).toBeNull();
 });

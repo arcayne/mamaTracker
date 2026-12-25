@@ -80,8 +80,36 @@ class WireTest {
         assertEquals(null, Wire.decodeResponse("""{"accepted_ids":[]}"""))
     }
 
+    @Test
+    fun theSwitchOffFlagIsLeftOutUnlessItIsSet() {
+        fun text(s: StatusDto) = Wire.encode(IngestRequest("2026-11-09T14:32:05.000Z", s, null, emptyList(), emptyList()))
+        assertFalse(text(status).contains("shutting_down")) // absent, never false
+        assertTrue(text(status.copy(shuttingDown = true)).contains(""""shutting_down":true"""))
+        val s = Json.parseToJsonElement(text(status.copy(shuttingDown = true))).jsonObject["status"]!!.jsonObject
+        assertEquals("true", s["shutting_down"]!!.jsonPrimitive.content)
+    }
+
     private fun request(curation: CurationDto?) =
         IngestRequest("2026-11-09T14:32:05.000Z", status, null, emptyList(), emptyList(), curation)
+
+    @Test
+    fun anAppsInstallerIsSentAsReadAndLeftOutWhenNotReported() {
+        val body = Wire.encode(
+            request(
+                CurationDto(
+                    apps = listOf(
+                        AppDto("com.example.game", null, false, null, "com.android.vending"),
+                        AppDto("com.example.tool", null, false, null, ""),
+                        AppDto("com.example.chat", null, false, null),
+                    ),
+                ),
+            ),
+        )
+        val apps = Json.parseToJsonElement(body).jsonObject["curation"]!!.jsonObject["apps"]!!.jsonArray
+        assertEquals("com.android.vending", apps[0].jsonObject["installer"]!!.jsonPrimitive.content)
+        assertEquals("", apps[1].jsonObject["installer"]!!.jsonPrimitive.content) // Android names none
+        assertFalse(apps[2].jsonObject.containsKey("installer")) // not reported
+    }
 
     @Test
     fun aRequestWithoutCurationHasNoSuchField() {

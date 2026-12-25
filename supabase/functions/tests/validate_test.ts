@@ -99,11 +99,23 @@ Deno.test("a heartbeat parses to a status and nothing else", () => {
   assertEquals(parsed.status, {
     battery_pct: null, charging: null, location_enabled: true, permission: "always",
     precise: true, battery_exempt: true, mode: "normal", app_version: "1.0.0",
+    shutting_down: false,
   });
   assertEquals(parsed.rejectedCount, 3);
   assertEquals(parsed.events, []);
   assertEquals(parsed.fixes, []);
   assertEquals(parsed.rejectedIds, []);
+});
+
+Deno.test("shutting_down: only the value true counts, and no other value fails the request", () => {
+  const flag = (value: unknown) =>
+    ok(request({ status: status({ shutting_down: value }) })).status!.shutting_down;
+  assertEquals(flag(true), true);
+  for (const other of [undefined, null, false, "true", 1, 0, {}, [true]]) {
+    assertEquals(flag(other), false, JSON.stringify(other));
+  }
+  // An app from before the field never sends it.
+  assertEquals(ok(request()).status!.shutting_down, false);
 });
 
 Deno.test("the minimal form is accepted: no status, events with id and kind only", () => {

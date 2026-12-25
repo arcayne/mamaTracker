@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.service.notification.NotificationListenerService
 import androidx.core.content.edit
+import dev.mamatracker.app.core.AppListRules
 import dev.mamatracker.app.core.Config
 import dev.mamatracker.app.core.CurationEnv
 import dev.mamatracker.app.core.InstalledApp
@@ -50,7 +51,10 @@ class PhoneCuration(private val context: Context, private val listener: Listener
             val cameWithPhone = cameWithPhone(p.applicationInfo ?: return@mapNotNull null)
             system[p.packageName] = cameWithPhone
             if (cameWithPhone && p.packageName !in withIcon) return@mapNotNull null
-            InstalledApp(p.packageName, cameWithPhone, p.firstInstallTime.takeIf { it > 0 })
+            InstalledApp(
+                p.packageName, cameWithPhone, p.firstInstallTime.takeIf { it > 0 },
+                AppListRules.installer { pm.getInstallSourceInfo(p.packageName).installingPackageName },
+            )
         }
     }
 

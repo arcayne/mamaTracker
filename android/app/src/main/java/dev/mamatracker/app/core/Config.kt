@@ -38,6 +38,30 @@ object Config {
 
     const val ADMIN_HOLD_MS = 5_000L
 
+    // Low battery (low-battery design 3, in docs/superpowers/specs/2026-12-24-low-battery-design.md). The backend
+    // keeps the thresholds of its alert in SQL. The 10% is in both places, and nothing breaks if the two drift.
+    /** At this level or below, on a charger or not: a tick every [LOW_INTERVAL_MS]. */
+    const val LOW_BATTERY_PCT = 20
+    const val LOW_INTERVAL_MS = 15 * MINUTE_MS
+    const val LOW_OVERDUE_TICK_MS = 20 * MINUTE_MS
+    /** At this level or below: one re-check, [RECHECK_DELAY_MS] after the tick that read it. */
+    const val VERY_LOW_BATTERY_PCT = 10
+    const val RECHECK_DELAY_MS = 5 * MINUTE_MS
+
+    // The switch-off announcement (low-battery design 3, 5.4).
+    /** How long every status carries the flag after Android has announced that the phone is switching off. */
+    const val SWITCH_OFF_MARKER_MS = 2 * MINUTE_MS
+    /** The power-off waits this long at most for the last request, the time for the location included. */
+    const val SWITCH_OFF_WAIT_MS = 5_000L
+    const val SWITCH_OFF_LOCATION_MS = 1_000L
+    /** Only a backstop: the lock is released when the wait ends. */
+    const val SWITCH_OFF_WAKE_LOCK_MS = 10_000L
+    /**
+     * The highest an ordinary app can ask for. Android calls receivers of a higher priority first and waits
+     * for them, so a slow one in another app could use up the time (low-battery design 5.4).
+     */
+    const val SWITCH_OFF_PRIORITY = 999
+
     // Curation (docs/curation/contract.md).
     /** The installed apps are looked at no more often than this, unless an app has just been installed. */
     const val APPS_CHECK_MS = 15 * MINUTE_MS

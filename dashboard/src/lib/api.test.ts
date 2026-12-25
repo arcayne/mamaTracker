@@ -96,3 +96,40 @@ test("home says whether the curation read failed in passing or the backend lacks
   expect(await home({ message: "column devices.clearing does not exist", code: "42703" }))
     .toMatchObject({ device: { id: "d1" }, curation: null, curationFailed: false });
 });
+
+test("the app list still loads from a backend that has no installer column", async () => {
+  const asked: string[] = [];
+  const row = { package: "com.example.game", label: "Candy Game" };
+  const api = readClient((table, columns) => {
+    if (table !== "apps") return { data: [], error: null };
+    asked.push(columns);
+    return columns.includes("installer")
+      ? { data: null, error: { message: "column apps.installer does not exist", code: "42703" } }
+      : { data: [row], error: null };
+  });
+  expect(await api.apps("d1", 0)).toEqual({ apps: [row], counts: {} });
+  expect(asked.map((c) => c.includes("installer"))).toEqual([true, false]);
+});
+
+test("the app list asks once when the backend has the installer column", async () => {
+  const asked: string[] = [];
+  const row = { package: "com.example.game", label: "Candy Game", installer: "com.android.vending" };
+  const api = readClient((table, columns) => {
+    if (table === "apps") asked.push(columns);
+    return { data: table === "apps" ? [row] : [], error: null };
+  });
+  expect((await api.apps("d1", 0)).apps).toEqual([row]);
+  expect(asked.length).toBe(1);
+  expect(asked[0]).toContain("installer");
+});
+
+test("an app list that fails for any other reason is a failure, not an older backend", async () => {
+  const asked: string[] = [];
+  const api = readClient((table, columns) => {
+    if (table !== "apps") return { data: [], error: null };
+    asked.push(columns);
+    return { data: null, error: { message: "timeout", code: "57014" } };
+  });
+  await expect(api.apps("d1", 0)).rejects.toThrow("timeout");
+  expect(asked.length).toBe(1);
+});

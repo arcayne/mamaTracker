@@ -10,7 +10,7 @@ import androidx.work.WorkerParameters
 import dev.mamatracker.app.core.Config
 import dev.mamatracker.app.core.WatchdogAction
 import dev.mamatracker.app.core.WatchdogPlan
-import dev.mamatracker.app.core.isOverdue
+import dev.mamatracker.app.core.isOverdueNow
 import dev.mamatracker.app.platform.bootCount
 import java.util.concurrent.TimeUnit
 
@@ -18,7 +18,10 @@ import java.util.concurrent.TimeUnit
 class WatchdogWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val g = App.graph(applicationContext)
-        val overdue = isOverdue(g.prefs.tickStamp, SystemClock.elapsedRealtime(), bootCount(applicationContext))
+        // Read at every run: a battery that has become low makes a tick overdue sooner (low-battery design 5.2).
+        val overdue = isOverdueNow(g.prefs.tickStamp, SystemClock.elapsedRealtime(), bootCount(applicationContext)) {
+            g.status.batteryBand()
+        }
         var action = WatchdogPlan.decide(
             hasToken = g.status.hasToken(),
             locationUsable = g.status.locationUsable(),

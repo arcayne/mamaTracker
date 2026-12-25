@@ -66,6 +66,34 @@ it("a new stray is announced on Telegram once, with no position and no battery",
   assertEquals(h.net.telegramTexts().length, 1);
 });
 
+it("the message about a new app says where it came from when the phone reports it", async () => {
+  const { h, deviceId } = await arrange();
+  await post(h, body(h, { curation: curation({ apps: snapshot() }) }));
+  h.clock.advance(HOUR);
+  const apps = snapshot(
+    app(GAME, { label: "Candy Game", installer: "com.android.vending" }),
+    app("com.example.tool", { label: "Tool", installer: "" }),
+    app("com.example.plain", { label: "Plain" }),
+    app("com.example.odd", { label: "Odd", installer: "not a package" }),
+  );
+  const res = await post(h, body(h, { curation: curation({ apps }) }));
+  assertEquals(res.status, 200);
+  const line = (name: string) => h.net.telegramTexts().find((t) => t.includes(name))!.split("\n");
+  assertEquals(h.net.telegramTexts().length, 4);
+  assertEquals(line("Candy Game")[2], "Installed through the Play Store.");
+  assertEquals(line("Tool (")[2], "No installer on record, as when an app is put there by cable.");
+  // Not reported, or reported as something that is no package name: the message says nothing.
+  assertEquals(line("Plain (").length, 3);
+  assertEquals(line("Odd (").length, 3);
+  assertEquals(
+    (await getApps(deviceId)).map((a) => [a.package, a.installer]),
+    [
+      ["com.example.game", "com.android.vending"], ["com.example.odd", null],
+      ["com.example.plain", null], ["com.example.tool", ""], [SELF, null],
+    ],
+  );
+});
+
 it("losing notification access and Do Not Disturb each say so once and close silently", async () => {
   const { h } = await arrange();
   await post(h, body(h, { curation: curation({ dnd_on: true, notification_access: true }) }));

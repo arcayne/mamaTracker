@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { COUNT_DAYS, SELF_PACKAGE } from "../lib/config";
-import { type AppGroups, groupApps } from "../lib/state";
+import { type AppGroups, groupApps, installerText } from "../lib/state";
 import { ageText } from "../lib/time";
 import type { Api, AppRow, CurationState, Mark } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
@@ -62,15 +62,19 @@ interface ListProps {
 
 /** The three groups of apps. A failure is shown on the line of the app it was about. */
 function AppList({ groups, counts, disabled, failure, onMark }: ListProps) {
-  const lines = (apps: AppRow[], row: (a: AppRow) => Row) => (
+  // The installer is named only for an app that someone installed: one that came with the phone
+  // has none worth a line.
+  const lines = (apps: AppRow[], row: (a: AppRow) => Row, withSource = true) => (
     <ul className="apps">
       {apps.map((a) => {
         const [state, actions] = row(a);
+        const source = withSource ? installerText(a.installer) : null;
         return (
           <li key={a.package}>
             <strong>{a.label}</strong>
             <span className="pkg">{a.package}</span>
             <span>{state}</span>
+            {source !== null && <span>{source}</span>}
             <span>{countText(counts[a.package])}</span>
             {actions.map(([label, mark]) => (
               <button key={label} type="button" className="quiet" disabled={disabled}
@@ -99,7 +103,7 @@ function AppList({ groups, counts, disabled, failure, onMark }: ListProps) {
       <details className="card">
         <summary>Came with the phone ({groups.system.length})</summary>
         <p className="hint">Left alone unless marked silent.</p>
-        {lines(groups.system, systemRow)}
+        {lines(groups.system, systemRow, false)}
       </details>
     </>
   );
