@@ -18,7 +18,7 @@ It was built to run on one phone for one family. Everything is yours to host: th
 - **Location history.** The web page shows each day's locations on a map. Locations are deleted after 30 days.
 - **A list of the phone's apps.** The phone reports its apps, those that someone installed and those that came with it and have an icon, and the Apps tab of the web page lists them. The admins are told on Telegram when a new one appears, and whether it was installed through the Play Store, from a file, by another installer, or with no installer on record.
 - **A quieter phone.** With notification access, which an admin gives on the phone and can leave off, the app counts how many notifications each app posts per day. On the Apps tab the admins mark each app as one that may notify or as silent. Once they switch clearing on there, the app clears the notifications of silent apps and of apps that someone installed and nobody has marked. It never reads what a notification says.
-- **Alerts when curation stops.** The admins are told when Do Not Disturb is found off and when the app loses its notification access. With that access, on Android 14 or older, the app can also switch Do Not Disturb back on, if an admin ticks that box in the setup checklist.
+- **Alerts when curation stops.** The admins are told when Do Not Disturb is found off after it has been on, and when the app loses its notification access. With that access, on Android 14 or older, the app can also switch Do Not Disturb back on, if an admin ticks that box in the setup checklist.
 
 The rules of curation, the last three points, are in [docs/curation/contract.md](docs/curation/contract.md).
 
@@ -41,7 +41,7 @@ The phone talks to one address only, the `ingest` function, and proves who it is
 
 Version 1.2.0, the second published version. It runs on one phone, a OnePlus 9 Pro on Android 14, which checks in, sends its positions and reports its apps; new apps are announced on Telegram.
 
-Some of it has run on Android emulators only, not yet on a real phone: the positions every 15 minutes and the "battery low" message at a low battery, the "phone switched off" message, counting and clearing notifications, and switching Do Not Disturb back on. A charger too weak to hold the battery's level has not been tried at all. Section 10 of the [low-battery design](docs/superpowers/specs/2026-12-24-low-battery-design.md) says what was run of the battery rules.
+Some of it has run on Android emulators only, not yet on a real phone: the positions every 15 minutes and the "battery low" message at a low battery, the "phone switched off" message, clearing notifications, and switching Do Not Disturb back on. A charger too weak to hold the battery's level has not been tried at all. Section 10 of the [low-battery design](docs/superpowers/specs/2026-12-24-low-battery-design.md) says what was run of the battery rules.
 
 Other phones should work but have not been tried, and phone makers differ a lot in how they treat background apps: read [docs/device-notes.md](docs/device-notes.md) before trusting it on yours.
 
